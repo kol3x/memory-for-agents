@@ -113,7 +113,9 @@ async function chainRepoMemory(cwd: string, llm: LlmClient, agents: string[]) {
     const repoResult = await updateRepoMemory({ cwd, llm });
     if (repoResult) {
       console.log(
-        `repo memory updated (sessions: ${repoResult.included.map((s) => s.index).join(", ")})`,
+        `repo memory updated (sessions: ${repoResult.included.map((s) => s.index).join(", ")}` +
+          (repoResult.dropped.length ? `; dropped: ${repoResult.dropped.join(", ")}` : "") +
+          ")",
       );
     }
     // agent entry points follow the repo memory (managed block + existing
@@ -255,6 +257,7 @@ async function main() {
     const result = await updateRepoMemory({ cwd: process.cwd(), llm });
     if (result) {
       console.log(`incorporated sessions: ${result.included.map((s) => s.index).join(", ")}`);
+      if (result.dropped.length) console.log(`dropped sessions: ${result.dropped.join(", ")}`);
       console.log(".memory/repo.md");
     } else {
       console.log("repo memory already up to date");

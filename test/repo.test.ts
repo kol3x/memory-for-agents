@@ -151,6 +151,39 @@ describe("repo memory update", () => {
     expect(memory?.costUsd).toBe(0.25); // ledger rebuilt from session costs
     expect(memory?.sessions.get(1)?.cost).toBe(0.25);
   });
+
+  it("drops sessions whose summary file was deleted — ledger, cost, and body", async () => {
+    const cwd = makeRepo();
+    sessionFile(cwd, 1, "first", "body one", 0.22);
+    sessionFile(cwd, 2, "second", "local setup details", 0.01);
+    const llm1 = fakeLlm(["Memory with both."]);
+    await updateRepoMemory({ cwd, llm: llm1 });
+
+    // summary 2 deleted (pinned skip after a false-positive keep)
+    const { rmSync } = await import("node:fs");
+    rmSync(join(cwd, ".memory", "sessions", "2-second.md"));
+    const calls: { system: string; user: string }[] = [];
+    const result = await updateRepoMemory({ cwd, llm: fakeLlm(["Memory without 2."], calls) });
+
+    expect(result?.dropped).toEqual([2]);
+    expect(calls).toHaveLength(1);
+    expect(calls[0].user).toContain("Session 2 was removed from memory");
+    expect(calls[0].user).toContain("Memory with both.");
+    const memory = readRepoMemory(cwd);
+    expect(memory?.sessions.has(2)).toBe(false);
+    expect(memory?.costUsd).toBe(0.22); // 2's cost left the total
+    const md = readFileSync(join(cwd, ".memory", "repo.md"), "utf-8");
+    expect(md).toContain("Memory without 2.");
+  });
+
+  it("deleting nothing is still a no-op", async () => {
+    const cwd = makeRepo();
+    sessionFile(cwd, 1, "first", "body one", 0.22);
+    const llm1 = fakeLlm(["Memory."]);
+    await updateRepoMemory({ cwd, llm: llm1 });
+    const llm2 = fakeLlm(["should not be called"]);
+    expect(await updateRepoMemory({ cwd, llm: llm2 })).toBeNull();
+  });
 });
 
 describe("repo prompt", () => {

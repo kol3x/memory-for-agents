@@ -112,6 +112,8 @@ export interface RepoPromptInput {
   existingBody?: string;
   /** bodies of not-yet-incorporated session summaries */
   sessions: string[];
+  /** indices of sessions removed from memory — their content must be dropped */
+  dropped?: number[];
 }
 
 export function buildRepoPrompt(input: RepoPromptInput): { system: string; user: string } {
@@ -121,6 +123,9 @@ export function buildRepoPrompt(input: RepoPromptInput): { system: string; user:
       "Update the repository memory by incorporating the following session summaries.",
       "The repository memory is loaded into the system prompt of future agent sessions in this repo, so keep it succinct.",
       "When older and newer information conflict, prefer the newer sessions.",
+      input.dropped?.length
+        ? `Session${input.dropped.length > 1 ? "s" : ""} ${input.dropped.join(", ")} ${input.dropped.length > 1 ? "were" : "was"} removed from memory — their summaries no longer exist. Remove every statement that came from them, even if it seems generally useful; do not mention the removal itself.`
+        : null,
       "Be conservative — avoid adding unconfirmed assumptions.",
       "Never include private data in the memory: usernames, home directories, absolute paths, hostnames, email addresses, API keys, tokens, or other secrets. Refer to such things generically (e.g. \"the project dir\", \"the auth config\").",
       "Output only the updated repository memory — no preamble, no commentary.",
@@ -154,6 +159,8 @@ export function renderRepoMemory(
 export interface RepoUpdateResult {
   /** sessions incorporated in this update */
   included: SessionBody[];
+  /** recorded sessions whose summaries no longer exist */
+  dropped: number[];
   /** captured user prompt (for tests / review) */
   prompt: string;
   response: string;
@@ -175,17 +182,25 @@ export async function updateRepoMemory(opts: {
     const rec = existing?.sessions.get(s.index);
     return rec?.hash !== s.hash || rec?.cost !== s.cost;
   });
-  if (changed.length === 0) return null;
+  // dropped = recorded sessions whose summary file no longer exists (deleted,
+  // e.g. pinned skip after a false-positive keep) — their content must leave
+  // the body and their ledger entry and cost must go
+  const dropped = [...(existing?.sessions.keys() ?? [])].filter(
+    (i) => !all.some((s) => s.index === i),
+  );
+  if (changed.length === 0 && dropped.length === 0) return null;
 
   const prompt = buildRepoPrompt({
     existingBody: existing?.body,
     sessions: changed.map((s) => s.body),
+    dropped,
   });
   const res = await opts.llm({ system: prompt.system, user: prompt.user });
 
   // sessions ledger: changed sessions replace their previous entry; cost is
   // the sum of the incorporated sessions' own session_cost_usd (never re-added)
   const merged = new Map<number, SessionRef>(existing?.sessions ?? []);
+  for (const i of dropped) merged.delete(i);
   for (const s of changed) merged.set(s.index, { hash: s.hash, cost: s.cost });
   const total = [...merged.values()].reduce((acc, r) => acc + (r.cost ?? 0), 0);
   const md = renderRepoMemory(
@@ -200,6 +215,7 @@ export async function updateRepoMemory(opts: {
 
   return {
     included: changed,
+    dropped,
     prompt: prompt.user,
     response: res.text,
   };
