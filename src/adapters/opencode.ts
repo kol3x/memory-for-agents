@@ -1,6 +1,11 @@
 import { homedir } from "node:os";
+import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import { createRequire } from "node:module";
+import type { DatabaseSync as DatabaseSyncType } from "node:sqlite";
+// vite/vitest cannot resolve the `node:sqlite` protocol at transform time;
+// loaded at runtime instead (lazy module, same builtin)
+const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
 import type {
   NormalizedMessage,
   NormalizedTranscript,
@@ -88,27 +93,53 @@ interface ToolPart {
 
 const DEFAULT_DB = join(homedir(), ".local/share/opencode", "opencode.db");
 
-function openDb(dbPath = DEFAULT_DB): DatabaseSync {
+function openDb(dbPath = DEFAULT_DB): DatabaseSyncType {
+  if (!existsSync(dbPath)) {
+    // no opencode install / different HOME → no opencode sessions, not an error
+    throw new DbMissing();
+  }
   return new DatabaseSync(dbPath, { readOnly: true });
+}
+
+/** thrown when the opencode store is absent — callers treat as zero sessions */
+export class DbMissing extends Error {}
+
+function withDb<T>(fn: (db: DatabaseSyncType) => T): T | null {
+  try {
+    const db = openDb();
+    try {
+      return fn(db);
+    } finally {
+      db.close();
+    }
+  } catch (err) {
+    if (err instanceof DbMissing) return null;
+    throw err;
+  }
 }
 
 /** Find the opencode project row for a repo root, or null. */
 export function opencodeProjectId(dbPath = DEFAULT_DB, repoPath = process.cwd()): string | null {
-  const db = openDb(dbPath);
   try {
-    const row = db
-      .prepare("SELECT id FROM project WHERE worktree = ?")
-      .get(resolve(repoPath)) as { id: string } | undefined;
-    return row?.id ?? null;
-  } finally {
-    db.close();
+    const db = openDb(dbPath);
+    try {
+      const row = db
+        .prepare("SELECT id FROM project WHERE worktree = ?")
+        .get(resolve(repoPath)) as { id: string } | undefined;
+      return row?.id ?? null;
+    } finally {
+      db.close();
+    }
+  } catch (err) {
+    if (err instanceof DbMissing) return null;
+    throw err;
   }
 }
 
 /** All sessions (legacy + v2, deduped) for one project, oldest first. */
 export function opencodeSessions(projectId: string, dbPath = DEFAULT_DB): OpencodeSessionRef[] {
-  const db = openDb(dbPath);
   try {
+    const db = openDb(dbPath);
     const byId = new Map<string, OpencodeSessionRef>();
     for (const table of ["session", "session_v2"] as const) {
       const rows = db
@@ -144,8 +175,9 @@ export function opencodeSessions(projectId: string, dbPath = DEFAULT_DB): Openco
       }
     }
     return [...byId.values()];
-  } finally {
-    db.close();
+  } catch (err) {
+    if (err instanceof DbMissing) return [];
+    throw err;
   }
 }
 
