@@ -5,30 +5,8 @@ index: 5
 date: 2026-12-07T09:29:36.719Z
 agent: pi
 model: z-ai/glm-5.3-flash
-session_cost_usd: 1.02
-source_sha: 7c5a846769ae
----
-
----
-session: 01a24fd6-56ce-73eb-8b1a-e0cda2321c95
-name: automatic-memory-commit-hook
-index: 5
-date: 2026-12-07T09:29:36.719Z
-agent: pi
-model: z-ai/glm-5.3-flash
-session_cost_usd: 1.01
-source_sha: e454c7605706
----
-
----
-session: 01a24fd6-56ce-73eb-8b1a-e0cda2321c95
-name: automatic-memory-commit-hook
-index: 5
-date: 2026-12-07T09:29:36.719Z
-agent: pi
-model: z-ai/glm-5.3-flash
-session_cost_usd: 1
-source_sha: 069978fc7398
+session_cost_usd: 1.04
+source_sha: 8679515388cb
 ---
 
 Goal: make memory updates fully automatic and agent-agnostic instead of relying on AGENTS.md instructions, and eliminate the trailing "changes pending commit" text in summaries. Agreed approach: commit code first, then the tool produces the memory commit afterward.
@@ -41,4 +19,8 @@ Key handling, per user requests: the hook script must not be committed (it embed
 
 AGENTS.md incident: the assistant mistook the user's trimming of AGENTS.md for a clobber and overwrote it. User correction: stop touching AGENTS.md — it now contains only the user's rule that memory files are tool-owned and not to be touched by agents, plus the managed block; only the block gets refreshed by sync.
 
-Current state: user set the key and tested the hook live on a fresh branch via logical commits. The first commit triggered the hook's first live run; the assistant's wait timeout killed it mid-run after it regenerated stale summaries 1–4 (one-time refresh, they predate source_sha) and this session's summary — its triage verdict flipped from "edits never landed" to keep once its edits landed. The idempotent catch-up run then finished the job: the first live memory commit landed, and the guards worked — AGENTS.md and .gitignore were withheld because the user's edits were mixed in (the .gitignore refusal was correct: an uncommitted user addition it declined to sweep), so the hook committed only tool-owned files, leaving those user edits uncommitted by design. A gap surfaced and was fixed: the "nothing stale" early return skipped sweeping orphaned tool-owned files, leaving the regenerated summaries 1–4 unstaged; restructured so orphaned tool files commit even with no stale sessions. 90 tests green. A follow-up feature commit was then made with a longer wait to let the hook finish on its own; its outcome is not yet confirmed.
+Current state: the user set the key and tested the hook live on a fresh branch via logical commits. The first commit triggered the hook's first live run; the assistant's wait timeout killed it mid-run after it regenerated stale summaries 1–4 (one-time refresh — they predate source_sha) and this session's summary, whose triage verdict flipped from "edits never landed" to keep once its edits landed. The idempotent catch-up run finished the job: the first live memory commit landed, and the guards worked — AGENTS.md and .gitignore were withheld because the user's edits were mixed in (the .gitignore refusal was correct: an uncommitted user addition it declined to sweep), so the hook committed only tool-owned files. A gap surfaced and was fixed: the "nothing stale" early return skipped sweeping orphaned tool-owned files; restructured so orphaned tool files commit even with no stale sessions.
+
+The follow-up feature commit, given a longer wait, let the hook run to completion and confirmed the full chain with a clean tree: two code commits interleaved with two memory commits (one manual catch-up, one hook-generated). The live runs exercised the self-healing sweep (the orphaned summaries rode into the automatic memory commit), autonomous discovery (an unworked-on session — the user's AGENTS.md-trim/product-docs one — was found, kept, and summarized with nobody pointing the hook at it), the mixed-ownership guard releasing AGENTS.md once the user's .gitignore addition had landed, and no recursion across three hook-triggered memory commits. Standing cost: while a session is still live, every commit re-summarizes it — one extra LLM call per commit until the session ends.
+
+The user then flagged duplicated metadata in summaries — one file had three stacked frontmatter blocks — and asked to limit to one block and extend points into lists where needed. Root cause: update mode fed the whole existing file (frontmatter included) as context and the model echoed it back, stacking a block per re-run. Fixed at both ends: deterministic repair of the damaged files (keep first block plus text after the last) and code fixes — update context is now body-only and the prompt forbids repeating metadata; all summaries carry exactly one block, 91 tests green. The session ended mid-step: re-incorporating the repaired summaries into repo memory and committing, with the hook re-summarizing the live session under the fixed prompt as the real-world check.

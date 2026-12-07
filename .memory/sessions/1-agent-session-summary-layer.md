@@ -9,16 +9,6 @@ session_cost_usd: 0.22
 source_sha: 53faa515d3b7
 ---
 
----
-session: 01a212b0-9e03-76f8-b56a-acb0a348d400
-name: agent-session-summary-layer
-index: 1
-date: 2026-11-25T12:31:34.404Z
-agent: pi
-model: z-ai/glm-5.3-flash
-cost_usd: 0.22
----
-
 **Project**: memory layer for agents, leveraging prior pawmc experience. First milestone: a session-summary layer — fully local, TypeScript, vitest integration tests, markdown output, pi-only for now with multi-agent support planned via adapters.
 
 **Architecture** (project dir): pi JSONL v3 adapter → normalized transcript → input shaper → summarizer (pawmc-style prompt, OpenRouter, fetch-only for future Cloudflare Workers portability) → markdown writer; pure pipeline with a CLI entry and per-step debug dumps to an untracked debug folder. CLI: `tsx src/cli.ts <session.jsonl> [--debug] [--existing <file>]`, env-configured key/model.

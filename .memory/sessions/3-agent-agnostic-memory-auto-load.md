@@ -9,15 +9,6 @@ session_cost_usd: 0.03
 source_sha: 179497c36ffc
 ---
 
-session: 01a2181c-f8c7-76eb-9c83-5de74e65c2db
-name: agent-agnostic-memory-auto-load
-index: 3
-date: 2026-11-26T13:48:01.607Z
-agent: pi
-model: z-ai/glm-5.3-flash
-session_cost_usd: 0.02
----
-
 Goal: load `.memory/repo.md` automatically at session start (no tool calls), in an agent-agnostic way — pi is the current target but coverage of other agents is planned.
 
 Confirmed decisions (user): shims generated on demand; sync auto-chained; commit gradually, after updating memory first. Approach: repo.md stays the single source of truth; content is injected into each agent's auto-loaded entry file, avoiding both tool calls and per-agent runtime code (per-agent extension/hook approach rejected in favor of declarative files).

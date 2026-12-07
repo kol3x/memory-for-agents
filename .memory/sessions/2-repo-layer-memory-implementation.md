@@ -9,16 +9,6 @@ session_cost_usd: 0.14
 source_sha: 94d744881802
 ---
 
----
-session: 01a217d7-6bfe-76eb-9c83-5de59ec502d6
-name: repo-layer-memory-implementation
-index: 2
-date: 2026-11-26T12:32:03.584Z
-agent: pi
-model: z-ai/glm-5.3-flash
-session_cost_usd: 0.13
----
-
 Day two of the memory POC: built the repo layer — a single, always-one-file summary of all session summaries.
 
 **Built**
