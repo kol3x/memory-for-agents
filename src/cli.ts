@@ -6,9 +6,11 @@ import { runPipeline } from "./pipeline.js";
 import { updateRepoMemory } from "./repo.js";
 import { syncAgents } from "./agents.js";
 import { openRouterClient, type LlmClient } from "./summarizer.js";
+import { resolveApiKey, storeKey, keyFilePath, readHidden } from "./keys.js";
 import { discoverSessions } from "./discovery.js";
-import { runTriage, loadDecisions } from "./triage.js";
+import { runTriage, loadDecisions, loadDecisionRows, mergeDecisions, renderDecisionRows } from "./triage.js";
 import { runBackfill } from "./backfill.js";
+import { runHook, installHook, type HookResult } from "./hook.js";
 import { sessionName, slugify } from "./naming.js";
 import {
   debugDir,
@@ -17,6 +19,7 @@ import {
   nextIndex,
   roundCostUp,
   ensureGitignore,
+  sourceFingerprint,
   writeSummaryArtifacts,
 } from "./writer.js";
 
@@ -27,9 +30,16 @@ import {
  *   npx tsx src/cli.ts --sync-agents [--agents claude,gemini]
  *   npx tsx src/cli.ts --triage <repo-path> [--dry-run]
  *   npx tsx src/cli.ts --backfill <repo-path> [--concurrency N] [--limit N] [--decisions <file>]
+ *   npx tsx src/cli.ts --hook [repo-path] [--dry-run]   (what the post-commit hook runs)
+ *   npx tsx src/cli.ts --setup-hook                     (install the hook into this repo)
+ *   npx tsx src/cli.ts --set-key [key]                  (store the key; bare `npm run key`
+ *                                                       gives a hidden prompt — key never in
+ *                                                       shell history; piped stdin also works)
  *
+ * Key resolution (env first, then the tool's stored keyfile):
+ *   OPENROUTER_API_KEY, or ~/.memory-for-agents/openrouter.key (0600)
+ *   required for summarizing modes; --sync-agents / --setup-hook / --dry-run are LLM-free
  * Env:
- *   OPENROUTER_API_KEY   required (except for --sync-agents)
  *   OPENROUTER_MODEL     default: z-ai/glm-5.3-flash
  */
 
@@ -45,6 +55,9 @@ function parseArgs(argv: string[]) {
   let concurrency: number | undefined;
   let limit: number | undefined;
   let decisions: string | undefined;
+  let hook = false;
+  let setupHook = false;
+  let setKey: string | undefined;
   let agents: string[] = [];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -58,10 +71,13 @@ function parseArgs(argv: string[]) {
     else if (a === "--concurrency") concurrency = Number(argv[++i]);
     else if (a === "--limit") limit = Number(argv[++i]);
     else if (a === "--decisions") decisions = argv[++i];
+    else if (a === "--hook") hook = true;
+    else if (a === "--setup-hook") setupHook = true;
+    else if (a === "--set-key") setKey = argv[++i] ?? "";
     else if (a === "--agents") agents = (argv[++i] ?? "").split(",").map((s) => s.trim()).filter(Boolean);
     else positional.push(a);
   }
-  return { positional, debug, existing, repo, syncAgentsFlag, triage, backfill, dryRun, concurrency, limit, decisions, agents };
+  return { positional, debug, existing, repo, syncAgentsFlag, triage, backfill, dryRun, concurrency, limit, decisions, hook, setupHook, setKey, agents };
 }
 
 function reportGitignore(state: "created" | "updated" | "unchanged") {
@@ -79,6 +95,16 @@ function reportSync(cwd: string, agents: string[]) {
   if (sync.shimsRefreshed.length) console.log(`shims refreshed: ${sync.shimsRefreshed.join(", ")}`);
   if (sync.shimsSkipped.length)
     console.log(`shims skipped (user-owned): ${sync.shimsSkipped.join(", ")}`);
+}
+
+/** hook outcome for a terminal — short, and never an error exit (the commit already landed) */
+function reportHook(r: HookResult) {
+  if (r.skipped) return console.log(`memory: skipped (${r.skipped})`);
+  for (const s of r.summarized) console.log(`✓ ${s.index}-${s.name}`);
+  for (const f of r.failed) console.error(`✗ ${f.session.slice(0, 8)}…: ${f.error}`);
+  if (r.commitSha) console.log(`memory commit ${r.commitSha}: ${r.committed.join(", ")}`);
+  for (const w of r.withheld) console.error(`memory: ${w} withheld — your edits are in the same file, commit it yourself`);
+  for (const n of r.notes) console.log(`memory: ${n}`);
 }
 
 /** one chained repo-memory update after summaries are written; non-fatal */
@@ -102,9 +128,47 @@ async function main() {
   const args = parseArgs(process.argv.slice(2));
   const sessionPath = args.positional[0];
 
+  // --set-key: store the key owner-only in the user's home, never in a repo.
+  // Bare `npm run key` prompts hidden — the key never lands in shell history
+  if (args.setKey !== undefined) {
+    const value = args.setKey || (await readHidden());
+    if (!value) {
+      console.error("no key given");
+      process.exit(1);
+    }
+    storeKey(value);
+    console.log(`key stored at ${keyFilePath()} (0600, outside every repo)`);
+    return;
+  }
+
   // --sync-agents is LLM-free: pure file transformation
   if (args.syncAgentsFlag) {
     reportSync(process.cwd(), args.agents);
+    return;
+  }
+
+  // --setup-hook: install the post-commit memory hook into this repo — LLM-free
+  if (args.setupHook) {
+    const repoPath = args.positional[0] ?? process.cwd();
+    const inst = installHook(repoPath);
+    console.log(`.githooks/post-commit ${inst.hook}; core.hooksPath ${inst.hooksPath}`);
+    return;
+  }
+
+  // --hook: what the post-commit hook runs. Never exits non-zero — the
+  // commit it follows already landed
+  if (args.hook) {
+    const repoPath = args.positional[0] ?? process.cwd();
+    const apiKey = resolveApiKey();
+    const llm = apiKey
+      ? openRouterClient({ apiKey, model: process.env.OPENROUTER_MODEL ?? "z-ai/glm-5.3-flash" })
+      : undefined;
+    try {
+      const r = await runHook(repoPath, { llm, dryRun: args.dryRun, agents: args.agents, log: console.log });
+      reportHook(r);
+    } catch (err) {
+      console.error(`memory: ${err instanceof Error ? err.message : err}`);
+    }
     return;
   }
 
@@ -120,7 +184,12 @@ async function main() {
       const dir = join(repoPath, ".memory", "triage");
       mkdirSync(dir, { recursive: true });
       writeFileSync(join(dir, "manifest.md"), result.manifest);
-      writeFileSync(join(dir, "decisions.tsv"), result.decisions);
+      // machine verdicts, with pinned (manual) rows carried over verbatim
+      const decisionsFile = join(dir, "decisions.tsv");
+      writeFileSync(
+        decisionsFile,
+        renderDecisionRows(mergeDecisions(result.scorecards, loadDecisionRows(decisionsFile))),
+      );
       reportGitignore(ensureGitignore(repoPath));
       console.log(`${dir}/manifest.md   (local review — gitignored automatically)`);
       console.log(`${dir}/decisions.tsv  (committable verdicts)`);
@@ -131,9 +200,9 @@ async function main() {
   // --backfill: summarize sessions triage marked keep, then one repo update
   if (args.backfill) {
     const repoPath = sessionPath ?? process.cwd();
-    const apiKey = process.env.OPENROUTER_API_KEY;
+    const apiKey = resolveApiKey();
     if (!apiKey) {
-      console.error("OPENROUTER_API_KEY not set");
+      console.error("no API key (OPENROUTER_API_KEY or `npm run key`)");
       process.exit(1);
     }
     const model = process.env.OPENROUTER_MODEL ?? "z-ai/glm-5.3-flash";
@@ -174,9 +243,9 @@ async function main() {
     return;
   }
 
-  const apiKey = process.env.OPENROUTER_API_KEY;
+  const apiKey = resolveApiKey();
   if (!apiKey) {
-    console.error("OPENROUTER_API_KEY not set");
+    console.error("no API key (OPENROUTER_API_KEY or `npm run key`)");
     process.exit(1);
   }
   const model = process.env.OPENROUTER_MODEL ?? "z-ai/glm-5.3-flash";
@@ -242,6 +311,7 @@ async function main() {
     sessionCostUsd: spend ? roundCostUp(spend.costUsd) : 0,
     input: result.input,
     summary: result.summary,
+    sourceSha: sourceFingerprint(transcript),
   });
   reportGitignore(written.gitignore);
   console.log(written.file);

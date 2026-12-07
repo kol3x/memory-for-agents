@@ -16,4 +16,8 @@ dist/
 .memory/inputs/
 .memory/debug/
 .memory/triage/manifest.md
+.githooks/post-commit
 # memory-for-agents:end
+
+# private product docs live outside the repo, linked locally
+/product-docs
