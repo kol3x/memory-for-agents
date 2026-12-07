@@ -1,0 +1,408 @@
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, writeFileSync, chmodSync } from "node:fs";
+import { join, relative, isAbsolute } from "node:path";
+import { fileURLToPath } from "node:url";
+import type { LlmClient } from "./summarizer.js";
+import { discoverSessions, type DiscoveredSession } from "./discovery.js";
+import {
+  runTriage,
+  mergeDecisions,
+  loadDecisionRows,
+  renderDecisionRows,
+  type DecisionRow,
+} from "./triage.js";
+import { summarizeSession } from "./backfill.js";
+import { updateRepoMemory, repoMemoryPath } from "./repo.js";
+import { syncAgents, stripBlock, AGENT_SHIMS, type SyncAgentsResult } from "./agents.js";
+import {
+  ensureGitignore,
+  findExistingSummary,
+  sourceFingerprint,
+  stripGitignoreBlock,
+} from "./writer.js";
+
+/**
+ * Post-commit memory update — the automation seam. A git hook is the one
+ * integration point every agent shares: whatever made the commit (the agent
+ * that did the work, a committer-only session, a human at a terminal), the
+ * same deterministic steps run afterwards.
+ *
+ *   re-triage this repo's sessions   (no LLM; verdicts may flip as edits land)
+ *   summarize keep ∧ stale sessions  (stale = summary fingerprint ≠ transcript)
+ *   repo memory + agent entry points (chained, as in every other mode)
+ *   commit what the tool wrote       (and only that)
+ *
+ * Guards:
+ *   - the hook's own commits carry MEMORY_FOR_AGENTS_HOOK in their env; the
+ *     hook script and this module both exit on it (no recursion)
+ *   - rebase / cherry-pick in progress: nothing is committed on a mid-operation HEAD
+ *   - mixed-ownership files (AGENTS.md, .gitignore) are staged only when the
+ *     change outside the tool's block is nil vs HEAD — user edits in the same
+ *     file are never swept into a memory commit
+ *   - failures are warnings: the commit already landed; the next commit (or
+ *     `npm run memory`) catches up
+ *
+ * No key (env or the tool's stored keyfile — see keys.ts) → the decisions
+ * ledger still refreshes; nothing is summarized or committed.
+ */
+
+/** Env marker set on the hook's own commits. */
+export const HOOK_SENTINEL = "MEMORY_FOR_AGENTS_HOOK";
+
+/** Trailer on every memory commit (readable fallback to the sentinel). */
+export const MEMORY_TRAILER = "Memory-Update: post-commit";
+
+export interface HookOptions {
+  /** absent → no summarizing, no commit (decisions ledger still refreshes) */
+  llm?: LlmClient;
+  /** override session discovery (tests) */
+  sessions?: DiscoveredSession[];
+  /** plan only — write nothing */
+  dryRun?: boolean;
+  /** agents allowed to get new shims (none by default, as in other modes) */
+  agents?: string[];
+  log?: (line: string) => void;
+}
+
+export interface HookResult {
+  /** why the hook did nothing (own commit, rebase in progress, not a repo) */
+  skipped?: string;
+  /** the decisions ledger after this run (machine verdicts + pinned rows) */
+  rows: DecisionRow[];
+  /** keep verdicts whose summary is missing or out of date */
+  stale: DiscoveredSession[];
+  summarized: { index: number; name: string }[];
+  failed: { session: string; error: string }[];
+  /** tool-owned files written this run and committed, repo-relative */
+  committed: string[];
+  commitSha?: string;
+  /** tool-written files withheld from the commit (user edits in the same file) */
+  withheld: string[];
+  notes: string[];
+}
+
+// ---------------------------------------------------------------------------
+// git helpers
+// ---------------------------------------------------------------------------
+
+/** vars that would point the hook's own commit at git's temporary index */
+const GIT_PLUMBING =
+  /^GIT_(INDEX_FILE|PREFIX|DIR|WORK_TREE|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES|QUARANTINE_PATH)$/;
+
+export function git(
+  repoPath: string,
+  args: string[],
+  opts: { env?: NodeJS.ProcessEnv; allowFail?: boolean } = {},
+): string {
+  const env: NodeJS.ProcessEnv = { ...process.env, ...opts.env };
+  for (const k of Object.keys(env)) if (GIT_PLUMBING.test(k)) delete env[k];
+  try {
+    return execFileSync("git", ["-C", repoPath, ...args], {
+      encoding: "utf-8",
+      env,
+      stdio: ["ignore", "pipe", "pipe"],
+    }).trimEnd();
+  } catch (err) {
+    if (opts.allowFail) return "";
+    throw new Error(
+      `git ${args.join(" ")}: ${err instanceof Error ? err.message.split("\n").slice(-3).join(" ") : err}`,
+    );
+  }
+}
+
+/** File content at HEAD; null when the path is not tracked at HEAD. */
+function headContent(repoPath: string, path: string): string | null {
+  const out = git(repoPath, ["show", `HEAD:${path}`], { allowFail: true });
+  return out === "" ? null : out;
+}
+
+function rebaseInProgress(repoPath: string): boolean {
+  for (const marker of ["rebase-merge", "rebase-apply", "CHERRY_PICK_HEAD"]) {
+    const p = git(repoPath, ["rev-parse", "--git-path", marker], { allowFail: true });
+    if (!p) continue;
+    if (existsSync(isAbsolute(p) ? p : join(repoPath, p))) return true;
+  }
+  return false;
+}
+
+/**
+ * A mixed-ownership file is safe to stage when everything outside the tool's
+ * managed block equals HEAD — or, for a new file, when it consists solely of
+ * the block. Anything else means the user has edits in flight in the same
+ * file; those must not ride into a memory commit.
+ */
+export function blockOnlyChange(
+  repoPath: string,
+  path: string,
+  strip: (content: string) => string,
+): boolean {
+  let wt: string | null;
+  try {
+    wt = readFileSync(join(repoPath, path), "utf-8");
+  } catch {
+    return false;
+  }
+  const head = headContent(repoPath, path);
+  if (head === null) return strip(wt).trim() === "";
+  return strip(head) === strip(wt);
+}
+
+/** staged, unstaged or untracked changes for one path */
+function isDirty(repoPath: string, path: string): boolean {
+  return git(repoPath, ["status", "--porcelain", "--untracked-files=all", "--", path]) !== "";
+}
+
+/** dirty or untracked files under the given tool-owned paths, repo-relative */
+function dirtyUnder(repoPath: string, ...scopes: string[]): string[] {
+  const out = git(repoPath, ["status", "--porcelain", "--untracked-files=all", "--", ...scopes]);
+  return out
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => line.slice(3).trim().replace(/^"|"$/g, ""))
+    .filter((p) => !p.startsWith(".."));
+}
+
+/** Stage exactly the given repo-relative paths and commit them. The
+ * sentinel in the environment makes the post-commit hook this triggers a
+ * no-op; the trailer marks the commit for humans. Other staged or dirty
+ * state is left untouched. Returns the short sha. */
+export function commitMemory(repoPath: string, paths: string[], subject: string): string {
+  const list = [...new Set(paths.map((p) => relative(repoPath, join(repoPath, p))))].filter(
+    (p) => p && !p.startsWith(".."),
+  );
+  if (list.length === 0) throw new Error("nothing to commit");
+  git(repoPath, ["add", "--", ...list]);
+  git(
+    repoPath,
+    ["commit", "--only", "-m", subject, "-m", MEMORY_TRAILER, "--", ...list],
+    { env: { [HOOK_SENTINEL]: "1" } },
+  );
+  return git(repoPath, ["rev-parse", "--short", "HEAD"]);
+}
+
+// ---------------------------------------------------------------------------
+// Hook installation
+// ---------------------------------------------------------------------------
+
+export const HOOK_DIR = ".githooks";
+export const HOOK_FILE = "post-commit";
+
+/** Absolute path of the tool's own checkout (this module's parent). */
+export function toolDir(): string {
+  return fileURLToPath(new URL("..", import.meta.url));
+}
+
+function shQuote(s: string): string {
+  return `'${s.replace(/'/g, `'\\''`)}'`;
+}
+
+/** The hook script, with the tool's runtime baked in. */
+export function renderHookScript(node: string, toolDirPath: string): string {
+  const tsxCli = join(toolDirPath, "node_modules", "tsx", "dist", "cli.mjs");
+  const cli = join(toolDirPath, "src", "cli.ts");
+  return [
+    "#!/bin/sh",
+    "# memory-for-agents post-commit hook — generated, do not edit (reinstall: npm run setup in the tool repo).",
+    "# Re-triages this repo's agent sessions and commits fresh memory after every commit.",
+    "# Skipped: this hook's own commits (sentinel) and in-progress rebase/cherry-pick.",
+    `[ -n "$${HOOK_SENTINEL}" ] && exit 0`,
+    `exec ${shQuote(node)} ${shQuote(tsxCli)} ${shQuote(cli)} --hook`,
+    "",
+  ].join("\n");
+}
+
+export interface HookInstall {
+  hook: "created" | "updated" | "unchanged";
+  /** core.hooksPath in the repo's local config */
+  hooksPath: "set" | "updated" | "unchanged";
+}
+
+/**
+ * Install the post-commit hook into a repo and point core.hooksPath at it
+ * (repo-local config, reversible). Idempotent; a hand-edited script is
+ * replaced — it is tool-owned, like the managed blocks.
+ */
+export function installHook(repoPath: string): HookInstall {
+  const dir = join(repoPath, HOOK_DIR);
+  const file = join(dir, HOOK_FILE);
+  const script = renderHookScript(process.execPath, toolDir());
+  mkdirSync(dir, { recursive: true });
+  const existed = existsSync(file);
+  const hook: HookInstall["hook"] = !existed ? "created" : readFileSync(file, "utf-8") === script ? "unchanged" : "updated";
+  if (hook !== "unchanged") writeFileSync(file, script);
+  chmodSync(file, 0o755);
+  // the script embeds local machine paths — always a local artifact
+  ensureGitignore(repoPath);
+
+  const current = git(repoPath, ["config", "--get", "core.hooksPath"], { allowFail: true });
+  if (current === HOOK_DIR) return { hook, hooksPath: "unchanged" };
+  git(repoPath, ["config", "core.hooksPath", HOOK_DIR]);
+  return { hook, hooksPath: current ? "updated" : "set" };
+}
+
+// ---------------------------------------------------------------------------
+// The run
+// ---------------------------------------------------------------------------
+
+/** The decisions ledger lives with the rest of the repo's memory. */
+export function decisionsPath(repoPath: string): string {
+  return join(repoPath, ".memory", "triage", "decisions.tsv");
+}
+
+/** Agent entry-point files the sync actually rewrote this run. */
+function syncedFiles(sync: SyncAgentsResult): string[] {
+  const files: string[] = [];
+  if (sync.agentsMd !== "unchanged") files.push("AGENTS.md");
+  for (const id of [...sync.shimsCreated, ...sync.shimsRefreshed]) {
+    const shim = AGENT_SHIMS.find((s) => s.id === id);
+    if (shim) files.push(shim.file);
+  }
+  return files;
+}
+
+export async function runHook(repoPath: string, opts: HookOptions = {}): Promise<HookResult> {
+  const log = opts.log ?? (() => {});
+  const result: HookResult = {
+    rows: [],
+    stale: [],
+    summarized: [],
+    failed: [],
+    committed: [],
+    withheld: [],
+    notes: [],
+  };
+  const rel = (p: string) => relative(repoPath, p);
+
+  // guards
+  if (process.env[HOOK_SENTINEL]) return { ...result, skipped: "memory commit in progress" };
+  if (!existsSync(join(repoPath, ".git"))) return { ...result, skipped: "not a git repository" };
+  if (rebaseInProgress(repoPath)) return { ...result, skipped: "rebase or cherry-pick in progress" };
+
+  // 1. deterministic triage; pinned (manual) rows win over machine verdicts
+  const sessions = opts.sessions ?? discoverSessions(repoPath);
+  const triage = runTriage(sessions, repoPath);
+  result.rows = mergeDecisions(triage.scorecards, loadDecisionRows(decisionsPath(repoPath)));
+
+  // 2. keep ∧ stale — the work session, not the committing session
+  const keep = new Set(
+    result.rows.filter((r) => r.verdict === "keep").map((r) => r.key),
+  );
+  result.stale = sessions.filter((s) => {
+    if (!keep.has(`${s.agent}:${s.sessionId}`)) return false;
+    const existing = findExistingSummary(repoPath, s.sessionId);
+    return existing?.sourceSha !== sourceFingerprint(s.load());
+  });
+
+  const decisionsFile = decisionsPath(repoPath);
+  // an empty ledger for a repo with no sessions is not a change
+  const decisionsChanged =
+    result.rows.length > 0 &&
+    renderDecisionRows(result.rows) !== (existsSync(decisionsFile) ? readFileSync(decisionsFile, "utf-8") : "");
+
+  if (opts.dryRun) {
+    log(
+      `${sessions.length} sessions: ${triage.stats.keep} keep, ${triage.stats.skip} skip; ` +
+        `${result.stale.length} keep session(s) need a summary` +
+        (decisionsChanged ? "; decisions.tsv would change" : ""),
+    );
+    for (const r of result.rows) log(`  ${r.verdict.padEnd(4)} ${r.key.slice(0, 24)}…  ${r.reason}`);
+    return result;
+  }
+
+  // 3. decisions ledger — refreshed every run; manual rows preserved
+  if (decisionsChanged) {
+    mkdirSync(join(repoPath, ".memory", "triage"), { recursive: true });
+    writeFileSync(decisionsFile, renderDecisionRows(result.rows));
+  }
+  const RIDES_ALONG = "triage decisions updated — committed with the next memory update";
+  const orphans = dirtyUnder(repoPath, ".memory/sessions", ".memory/repo.md");
+  if (result.stale.length === 0 && orphans.length === 0) {
+    if (decisionsChanged) result.notes.push(RIDES_ALONG);
+    return result;
+  }
+  if (result.stale.length > 0 && !opts.llm) {
+    result.notes.push(
+      `${result.stale.length} session(s) need summaries but OPENROUTER_API_KEY is not set — run \`npm run memory\` with it set`,
+    );
+    return result;
+  }
+
+  // 4. summarize stale keep sessions (existing index/name reused)
+  for (const session of result.stale) {
+    try {
+      const r = await summarizeSession(session, repoPath, { llm: opts.llm! });
+      result.summarized.push({ index: r.index, name: r.name });
+      result.committed.push(rel(r.file));
+    } catch (err) {
+      result.failed.push({
+        session: session.sessionId,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+
+  // 5. repo memory + agent entry points (non-fatal, as in every other mode)
+  const candidates: string[] = [...result.committed];
+  if (result.summarized.length > 0) {
+    try {
+      const repo = await updateRepoMemory({ cwd: repoPath, llm: opts.llm! });
+      if (repo) candidates.push(rel(repoMemoryPath(repoPath)));
+    } catch (err) {
+      result.notes.push(`repo memory update failed: ${err instanceof Error ? err.message : err}`);
+    }
+  }
+  try {
+    const sync = syncAgents(repoPath, opts.agents ?? []);
+    if (sync) candidates.push(...syncedFiles(sync));
+  } catch (err) {
+    result.notes.push(`agent sync failed: ${err instanceof Error ? err.message : err}`);
+  }
+  ensureGitignore(repoPath); // managed block; may already exist from the summary writes
+  candidates.push(".gitignore");
+
+  // self-healing: tool-owned files left dirty by an earlier interrupted run
+  // (e.g. summaries written before it was killed) ride along too — .memory
+  // is never hand-edited, so dirty there means the tool wrote it
+  for (const path of orphans) {
+    if (!candidates.includes(path)) candidates.push(path);
+  }
+
+  // mixed-ownership files: stage only when the tool's block is the whole change
+  const MIXED = new Map<string, (c: string) => string>([
+    ["AGENTS.md", stripBlock],
+    [".gitignore", stripGitignoreBlock],
+    ...AGENT_SHIMS.map((s) => [s.file, (c: string) => c] as const),
+  ]);
+  result.committed = [];
+  for (const path of candidates) {
+    if (!MIXED.has(path)) {
+      result.committed.push(path);
+      continue;
+    }
+    if (!isDirty(repoPath, path)) continue; // nothing of this file to commit
+    if (blockOnlyChange(repoPath, path, MIXED.get(path)!)) result.committed.push(path);
+    else result.withheld.push(path);
+  }
+
+  // 6. commit what the tool wrote — never a commit for decisions alone
+  if (result.committed.length === 0) {
+    if (decisionsChanged) result.notes.push(RIDES_ALONG);
+    return result;
+  }
+  if (decisionsChanged) result.committed.push(rel(decisionsFile));
+  try {
+    const sha = commitMemory(repoPath, result.committed, `Memory: ${describe(result)}`);
+    result.commitSha = sha;
+    log(`memory commit ${sha}: ${result.committed.length} file(s)`);
+  } catch (err) {
+    result.notes.push(`memory commit failed: ${err instanceof Error ? err.message : err}`);
+  }
+  return result;
+}
+
+function describe(r: HookResult): string {
+  const n = r.summarized.length;
+  if (n === 0) return "repo memory and agent sync";
+  const ids = r.summarized.map((s) => s.index).join(", ");
+  return `session${n > 1 ? "s" : ""} ${ids} summar${n > 1 ? "ies" : "y"}, repo update, agent sync`;
+}

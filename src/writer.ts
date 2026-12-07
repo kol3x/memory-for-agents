@@ -1,5 +1,7 @@
 import { join, dirname } from "node:path";
 import { readdirSync, readFileSync, existsSync, writeFileSync, mkdirSync } from "node:fs";
+import { createHash } from "node:crypto";
+import type { NormalizedTranscript } from "./types.js";
 
 /**
  * Markdown output: summary body is whatever the model produced (no prescribed
@@ -19,6 +21,8 @@ export interface Frontmatter {
   model?: string;
   /** the agent session's own spend, rounded up to 2 decimals */
   session_cost_usd: number;
+  /** fingerprint of the source transcript the summary was generated from */
+  source_sha?: string;
 }
 
 export function sessionsDir(cwd: string): string {
@@ -39,6 +43,23 @@ export function summaryPath(cwd: string, index: number, name: string): string {
   return join(sessionsDir(cwd), `${index}-${name}.md`);
 }
 
+/** Body of a summary file: everything after the frontmatter block. */
+export function stripFrontmatter(content: string): string {
+  if (!content.startsWith("---\n")) return content.trim();
+  const end = content.indexOf("\n---\n", 4);
+  return end === -1 ? content.trim() : content.slice(end + 5).trim();
+}
+
+/**
+ * Fingerprint of a session's transcript: anything that changes the
+ * transcript (new messages, tool activity, spend) makes its summary stale.
+ * Agent-agnostic — computed on the normalized transcript.
+ */
+export function sourceFingerprint(transcript: NormalizedTranscript): string {
+  const source = JSON.stringify({ messages: transcript.messages, spend: transcript.spend });
+  return createHash("sha256").update(source).digest("hex").slice(0, 12);
+}
+
 /** Round cost up to 2 decimal places. */
 export function roundCostUp(costUsd: number): number {
   return Math.ceil(costUsd * 100) / 100;
@@ -48,6 +69,10 @@ export interface ExistingSummary {
   path: string;
   index: number;
   name: string;
+  /** fingerprint of the transcript the existing summary was generated from */
+  sourceSha?: string;
+  /** full file content (frontmatter + body) — update-mode context */
+  content: string;
 }
 
 /**
@@ -73,6 +98,8 @@ export function findExistingSummary(cwd: string, sessionId: string): ExistingSum
         path,
         index: fm ? Number(fm[1]) : 0,
         name: fm ? fm[2] : file.replace(/\.md$/, ""),
+        sourceSha: content.match(/^source_sha: (\w+)$/m)?.[1],
+        content: content.trim(),
       };
     }
   }
@@ -101,6 +128,7 @@ export function renderMarkdown(fm: Frontmatter, body: string): string {
     fm.agent ? `agent: ${fm.agent}` : null,
     fm.model ? `model: ${fm.model}` : null,
     `session_cost_usd: ${fm.session_cost_usd}`,
+    fm.source_sha ? `source_sha: ${fm.source_sha}` : null,
     "---",
     "",
     body,
@@ -127,11 +155,21 @@ export const LOCAL_ARTIFACTS = [
   ".memory/inputs/", // shaped no-tools inputs (privacy liability)
   ".memory/debug/", // debug dumps
   ".memory/triage/manifest.md", // triage review table (message snippets)
+  ".githooks/post-commit", // generated hook script — embeds local machine paths
 ];
 
 const GITIGNORE_BEGIN = "# memory-for-agents:begin (local artifacts — never commit)";
 const GITIGNORE_END = "# memory-for-agents:end";
 const GITIGNORE_BLOCK = [GITIGNORE_BEGIN, ...LOCAL_ARTIFACTS, GITIGNORE_END, ""].join("\n");
+const GITIGNORE_BLOCK_RE = new RegExp(
+  `^${GITIGNORE_BEGIN.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}[\\s\\S]*?^${GITIGNORE_END}[^\\n]*\\n?`,
+  "m",
+);
+
+/** The .gitignore content outside the managed block (what the user owns). */
+export function stripGitignoreBlock(content: string): string {
+  return content.replace(GITIGNORE_BLOCK_RE, "");
+}
 
 /**
  * Ensure the target repo's .gitignore carries the managed block for local
@@ -146,13 +184,9 @@ export function ensureGitignore(cwd: string): "created" | "updated" | "unchanged
   } catch {
     // missing → create
   }
-  const re = new RegExp(
-    `^${GITIGNORE_BEGIN.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}[\\s\\S]*?^${GITIGNORE_END}[^\\n]*\\n?`,
-    "m",
-  );
-  if (re.test(content)) {
+  if (GITIGNORE_BLOCK_RE.test(content)) {
     if (content.includes(GITIGNORE_BLOCK)) return "unchanged";
-    writeFileSync(file, content.replace(re, GITIGNORE_BLOCK));
+    writeFileSync(file, content.replace(GITIGNORE_BLOCK_RE, GITIGNORE_BLOCK));
     return "updated";
   }
   if (content.trim() === "") {
@@ -182,6 +216,8 @@ export interface SummaryArtifacts {
   input: string;
   /** summary body (pipeline) */
   summary: string;
+  /** see Frontmatter.source_sha — defaults to the transcript's current fingerprint */
+  sourceSha?: string;
 }
 
 export interface WrittenSummary {
@@ -209,6 +245,7 @@ export function writeSummaryArtifacts(cwd: string, a: SummaryArtifacts): Written
         agent: a.agent,
         model: a.model,
         session_cost_usd: a.sessionCostUsd,
+        source_sha: a.sourceSha,
       },
       a.summary,
     ),

@@ -1,0 +1,19 @@
+# agent:sessionId	verdict	reason	[manual]
+# Machine verdicts are recomputed on every commit and may flip as evidence
+# changes (edits landing later). Append "manual" as a 4th column to pin
+# a row; the tool keeps it as-is.
+pi:01a212b0-9e03-76f8-b56a-acb0a348d400	keep	8 commits in session window
+pi:01a21322-16b1-76f8-b56a-acb3afc3e37c	skip	untraceable changes, ambiguous — default skip
+pi:01a217d7-6bfe-76eb-9c83-5de59ec502d6	keep	4 commits in session window
+pi:01a2181c-f8c7-76eb-9c83-5de74e65c2db	keep	2 commits in session window
+pi:01a21839-aad0-76eb-9c83-5de8b3b321a0	skip	no file changes (reads/Q&A only)
+pi:01a21c65-f576-76eb-9c83-5dea5fe7a439	skip	no file changes (reads/Q&A only)
+pi:01a21c69-86c1-76eb-9c83-5dede3aeae66	keep	8 commits in session window
+pi:01a21c76-f99d-76d7-97f2-0a98bdc6dd36	skip	no file changes (reads/Q&A only)
+pi:01a23177-f04b-7369-a13c-316c5e99fc1b	skip	no file changes (reads/Q&A only)
+pi:01a24055-1101-7073-9c7f-834e09ca4db5	skip	no file changes (reads/Q&A only)
+pi:01a2408b-20d7-7073-9c7f-83510973afe0	skip	untraceable changes, ambiguous — default skip
+pi:01a240ff-86df-72ce-8c26-773b920e05be	skip	local setup details, false positive	manual
+pi:01a24100-cb3b-72ce-8c26-773da2ed43fb	skip	no file changes (reads/Q&A only)
+pi:01a24fcd-6c68-709d-aedd-5414165a5da2	skip	no file changes (reads/Q&A only)
+pi:01a24fd6-56ce-73eb-8b1a-e0cda2321c95	keep	6 commits in session window

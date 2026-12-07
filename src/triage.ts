@@ -410,29 +410,90 @@ function escapeCell(s: string): string {
   return s.replace(/\|/g, "\\|");
 }
 
-export function renderDecisions(cards: TriageScorecard[]): string {
-  const lines = ["# agent:sessionId\tverdict\treason"]; // no snippets, no paths
-  for (const c of cards) {
-    lines.push([`${c.agent}:${c.sessionId}`, c.verdict, c.reason].join("\t"));
+export interface DecisionRow {
+  /** "agent:sessionId" */
+  key: string;
+  verdict: Verdict;
+  reason: string;
+  /** human override ("manual" column) — the tool never rewrites these */
+  manual: boolean;
+}
+
+const DECISIONS_HEADER =
+  "# agent:sessionId\tverdict\treason\t[manual]\n" +
+  "# Machine verdicts are recomputed on every commit and may flip as evidence\n" +
+  "# changes (edits landing later). Append \"manual\" as a 4th column to pin\n" +
+  "# a row; the tool keeps it as-is.";
+
+export function renderDecisionRows(rows: DecisionRow[]): string {
+  const lines = [DECISIONS_HEADER]; // no snippets, no paths
+  for (const r of rows) {
+    lines.push([r.key, r.verdict, r.reason, r.manual ? "manual" : ""].join("\t").replace(/\t$/, ""));
   }
   return lines.join("\n") + "\n";
+}
+
+export function renderDecisions(cards: TriageScorecard[]): string {
+  return renderDecisionRows(
+    cards.map((c) => ({
+      key: `${c.agent}:${c.sessionId}`,
+      verdict: c.verdict,
+      reason: c.reason,
+      manual: false,
+    })),
+  );
+}
+
+export function parseDecisions(content: string): DecisionRow[] {
+  const rows: DecisionRow[] = [];
+  for (const line of content.split("\n")) {
+    if (!line.trim() || line.startsWith("#")) continue;
+    const [key, verdict, reason = "", ...rest] = line.split("\t");
+    if (!key || (verdict !== "keep" && verdict !== "skip")) continue;
+    rows.push({
+      key: key.trim(),
+      verdict,
+      reason: reason.trim(),
+      manual: rest.some((c) => c.trim() === "manual"),
+    });
+  }
+  return rows;
+}
+
+/** Load decisions.tsv rows; a missing file is an empty ledger. */
+export function loadDecisionRows(file: string): DecisionRow[] {
+  try {
+    return parseDecisions(readFileSync(file, "utf-8"));
+  } catch {
+    return [];
+  }
 }
 
 /** Parse decisions.tsv: "agent:sessionId" → verdict. Comment lines skipped. */
 export function loadDecisions(file: string): Map<string, Verdict> {
   const map = new Map<string, Verdict>();
-  let content: string;
-  try {
-    content = readFileSync(file, "utf-8");
-  } catch {
-    return map; // no triage artifacts yet → empty (caller treats as all-skip)
-  }
-  for (const line of content.split("\n")) {
-    if (!line.trim() || line.startsWith("#")) continue;
-    const [key, verdict] = line.split("\t");
-    if (key && (verdict === "keep" || verdict === "skip")) map.set(key.trim(), verdict);
-  }
+  for (const r of loadDecisionRows(file)) map.set(r.key, r.verdict);
   return map;
+}
+
+/**
+ * Decide from a fresh triage while honouring pinned rows: a manual row wins
+ * over the machine verdict for the same session and is carried verbatim.
+ * Manual rows for sessions no longer discovered are kept (harmless); stale
+ * machine rows for them are dropped — machine verdicts are derived, not state.
+ */
+export function mergeDecisions(
+  cards: TriageScorecard[],
+  existing: DecisionRow[],
+): DecisionRow[] {
+  const manual = new Map(existing.filter((r) => r.manual).map((r) => [r.key, r]));
+  const rows = cards.map((c) => {
+    const key = `${c.agent}:${c.sessionId}`;
+    return manual.get(key) ?? { key, verdict: c.verdict, reason: c.reason, manual: false };
+  });
+  const seen = new Set(rows.map((r) => r.key));
+  for (const r of manual) if (!seen.has(r[0])) rows.push(r[1]);
+  return rows;
 }
 
 /**

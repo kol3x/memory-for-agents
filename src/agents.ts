@@ -28,6 +28,11 @@ export const BLOCK_END = "<!-- memory-for-agents:end -->";
 
 const BLOCK_STRIP = /<!-- memory-for-agents:begin[\s\S]*?<!-- memory-for-agents:end -->\n?/g;
 
+/** AGENTS.md content outside the managed block (what the user owns). */
+export function stripBlock(content: string): string {
+  return content.replace(BLOCK_STRIP, "");
+}
+
 export interface AgentShim {
   id: string;
   /** entry file, relative to cwd */

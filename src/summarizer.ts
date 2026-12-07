@@ -19,7 +19,7 @@ export interface PromptInput {
 
 export function buildPrompt(input: PromptInput): { system: string; user: string } {
   const parts: (string | null)[] = [
-    input.existingSummary ? `Existing summary: ${input.existingSummary}` : null,
+    input.existingSummary ? `Existing summary (body only — frontmatter/metadata is managed elsewhere, never repeat it): ${input.existingSummary}` : null,
     [
       "Update the summary by incorporating the following messages from an agentic coding session.",
       'Messages are labeled with role fields ("user" and "assistant").',
@@ -28,6 +28,8 @@ export function buildPrompt(input: PromptInput): { system: string; user: string 
       "Be conservative — avoid adding unconfirmed assumptions.",
       "Tool activity has been omitted from this input; do not invent or reference tool details.",
       "Never include private data in the summary: usernames, home directories, absolute paths, hostnames, email addresses, API keys, tokens, or other secrets. Refer to such things generically (e.g. \"the project dir\", \"the auth config\").",
+      "Never repeat metadata blocks (frontmatter, file headers) — the response is prose plus exactly one leading Name line.",
+      "Merge overlapping points into single statements or short lists instead of repeating them.",
       'Begin the response with a single line "Name: <2-5 word name for this session>" followed by the summary.',
     ].join(" "),
     "Messages:",

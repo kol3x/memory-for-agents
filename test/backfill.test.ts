@@ -2,8 +2,8 @@ import { describe, expect, it, beforeAll } from "vitest";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { mkdtempSync, readFileSync, existsSync, rmSync } from "node:fs";
-import { runBackfill } from "../src/backfill.js";
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync, rmSync } from "node:fs";
+import { runBackfill, summarizeSession } from "../src/backfill.js";
 import type { DiscoveredSession } from "../src/discovery.js";
 import type { LlmClient } from "../src/summarizer.js";
 import type { NormalizedTranscript } from "../src/types.js";
@@ -45,6 +45,35 @@ function fakeSession(
     ...over,
   };
 }
+
+describe("summarizeSession update mode", () => {
+  it("feeds the existing summary body only — never its frontmatter", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "update-"));
+    try {
+      mkdirSync(join(dir, ".memory", "sessions"), { recursive: true });
+      writeFileSync(
+        join(dir, ".memory", "sessions", "1-old-name.md"),
+        "---\nsession: up\nname: old-name\nindex: 1\nsession_cost_usd: 0.1\nsource_sha: deadbeefcafe\n---\n\nold body text\n",
+      );
+      let prompt = "";
+      const llm: LlmClient = async ({ user }) => {
+        prompt = user;
+        return { text: "Name: new-name\nupdated body" };
+      };
+      const r = await summarizeSession(fakeSession("up"), dir, { llm });
+      expect(prompt).toContain("old body text");
+      expect(prompt).not.toContain("session_cost_usd");
+      expect(prompt).not.toContain("source_sha");
+      // index/name reused, file has exactly one frontmatter block
+      expect(r.index).toBe(1);
+      expect(r.name).toBe("old-name");
+      const md = readFileSync(join(dir, ".memory", "sessions", "1-old-name.md"), "utf-8");
+      expect(md.match(/^---$/gm)).toHaveLength(2);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
 
 describe("runBackfill", () => {
   it("summarizes sessions, skips existing, allocates chronological indices", async () => {

@@ -7,6 +7,8 @@ import {
   writeSummaryArtifacts,
   findExistingSummary,
   nextIndex,
+  sourceFingerprint,
+  stripFrontmatter,
 } from "./writer.js";
 import type { DiscoveredSession } from "./discovery.js";
 
@@ -46,6 +48,62 @@ export interface BackfillResult {
   skippedExisting: number;
   failed: number;
   gitignore: "created" | "updated" | "unchanged";
+}
+
+export interface SummarizedSession {
+  session: DiscoveredSession;
+  name: string;
+  index: number;
+  /** summary file (repo-relative path via `file`) */
+  file: string;
+  inputFile: string;
+  /** cost of the summarization call */
+  costUsd: number;
+}
+
+/**
+ * Summarize one discovered session and write its artifacts. Reuses the
+ * index/name of an existing summary for the same session (never forks a
+ * second file) and records the transcript fingerprint so staleness is
+ * detectable later. An existing summary is passed as update-mode context.
+ */
+export async function summarizeSession(
+  session: DiscoveredSession,
+  cwd: string,
+  opts: { llm: LlmClient; existingSummary?: string; index?: number },
+): Promise<SummarizedSession> {
+  const transcript = session.load();
+  const existing = findExistingSummary(cwd, session.sessionId);
+  const result = await runPipeline(transcript, {
+    llm: opts.llm,
+    // update context is the summary BODY only — frontmatter is metadata the
+    // writer owns; feeding it back made models echo (and stack) it
+    existingSummary:
+      opts.existingSummary ?? (existing ? stripFrontmatter(existing.content) : undefined),
+  });
+  const name = existing?.name ?? slugify(result.name ?? session.title ?? sessionName(transcript));
+  const index = existing?.index ?? opts.index ?? nextIndex(cwd);
+  const spend = transcript.spend;
+  const written = writeSummaryArtifacts(cwd, {
+    sessionId: result.sessionId,
+    name,
+    index,
+    date: transcript.startedAt,
+    agent: transcript.agent,
+    model: transcript.model,
+    sessionCostUsd: spend ? roundCostUp(spend.costUsd) : 0,
+    input: result.input,
+    summary: result.summary,
+    sourceSha: sourceFingerprint(transcript),
+  });
+  return {
+    session,
+    name,
+    index,
+    file: written.file,
+    inputFile: written.inputFile,
+    costUsd: result.usage?.cost ?? 0,
+  };
 }
 
 /** async concurrency pool (fulfilled/rejected per item) */
@@ -91,30 +149,17 @@ export async function runBackfill(
   const gitignore = ensureGitignore(cwd);
 
   const results = await pool(limited, opts.concurrency ?? 5, async (session) => {
-    const transcript = session.load();
-    const result = await runPipeline(transcript, { llm: opts.llm });
-    const name = slugify(result.name ?? session.title ?? sessionName(transcript));
-    const index = indexByRef.get(session.ref) ?? nextIndex(cwd);
-    const spend = transcript.spend;
-    const written = writeSummaryArtifacts(cwd, {
-      sessionId: result.sessionId,
-      name,
-      index,
-      date: transcript.startedAt,
-      agent: transcript.agent,
-      model: transcript.model,
-      sessionCostUsd: spend ? roundCostUp(spend.costUsd) : 0,
-      input: result.input,
-      summary: result.summary,
+    const r = await summarizeSession(session, cwd, {
+      llm: opts.llm,
+      index: indexByRef.get(session.ref),
     });
-    llmCostUsd += result.usage?.cost ?? 0;
-
+    llmCostUsd += r.costUsd;
     return {
       session,
       status: "summarized" as const,
-      path: written.file,
-      name,
-      index,
+      path: r.file,
+      name: r.name,
+      index: r.index,
     };
   });
 
