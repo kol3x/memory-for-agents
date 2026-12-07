@@ -1,19 +1,20 @@
 ---
-updated: 2026-12-07T11:18:22.278Z
-sessions: 1:2a14e6a2:0.22, 2:8aa16e4b:0.14, 3:5453c25e:0.03, 4:5ec09145:0.85, 5:56143345:1.01
-sessions_cost_usd: 2.25
+updated: 2026-12-07T11:21:36.914Z
+sessions: 1:2a14e6a2:0.22, 2:8aa16e4b:0.14, 3:5453c25e:0.03, 4:5ec09145:0.85, 5:bd70878e:1.02, 6:728114ef:0.01
+sessions_cost_usd: 2.27
 ---
 
-Memory layer for AI agents (local-first POC), leveraging prior pawmc experience. Layers: session summaries + repo-wide memory, with automatic memory commits. TypeScript, everything local for now; runtime likely moves to Cloudflare Workers later (fetch-only HTTP keeps the code portable). Works with pi now, more agents later via adapters. 89 tests green (integration tests use a fake LLM client).
+Memory layer for AI agents (local-first POC), leveraging prior pawmc experience. Layers: session summaries + repo-wide memory, with automatic memory commits. TypeScript, everything local for now; runtime likely moves to Cloudflare Workers later (fetch-only HTTP keeps the code portable). Works with pi now, more agents later via adapters. 90 tests green (integration tests use a fake LLM client).
 
 Scope framing: new repos save memory on commit (automatic via hook); existing repos get deterministic triage of all past sessions (searches, Q&A, dropped work) into save/skip before any summarizing.
 
 Automatic memory commits (post-commit hook):
 - `src/hook.ts`; `npm run setup` generates `.githooks/post-commit` and sets `core.hooksPath` locally; `npm run memory` runs it manually (`--dry-run` supported). Replaces the old regenerate-before-commit rule — AGENTS.md rule is now "commit code first, memory follows".
 - After each commit, the hook binds to all repo sessions whose transcripts changed since their last summary — not the committing session — so hand commits and separate committer sessions both work. Recursion guarded by env sentinel on the hook's own commits (not path rules), so sessions editing AGENTS.md still get memory.
+- Even with no stale sessions, the hook sweeps orphaned tool-owned files into the memory commit (early-return gap found live, fixed).
 - Staleness via `source_sha` fingerprint in summary frontmatter; summaries 1–4 got a one-time refresh (they predate source_sha).
 - Session selection reuses decisions.tsv triage (deterministic, git-evidence-based, no LLM cost); verdicts are provisional, re-evaluated each commit, manual-override rows pinned. User rejected a manual ignore list — the tool decides; the day-one setup session default-skips (no manual exclusion needed). Triage reads only call metadata (counts, paths) — tools stay out of LLM input. Triage/summarize are standalone modules for reuse in planned backfill improvements.
-- Hook stages only files it wrote; AGENTS.md staged only when content outside the managed block matches HEAD (withheld with a notice otherwise); decisions.tsv commits only alongside memory updates. Verified live: first commit regenerated stale summaries 1–4 plus the live session's (its verdict flipped skip→keep once its edits landed). Known failure mode: a client wait-timeout can kill the hook mid-run before its memory commit; `npm run memory` is the idempotent catch-up.
+- Hook stages only files it wrote; AGENTS.md staged only when content outside the managed block matches HEAD (withheld with a notice otherwise — verified correct live when uncommitted user edits were mixed in, including a `.gitignore` addition it declined to sweep); decisions.tsv commits only alongside memory updates. Verified live end-to-end: first commit regenerated stale summaries 1–4 plus the live session's (its verdict flipped skip→keep once its edits landed); the idempotent catch-up then landed the first live memory commit, committing only tool-owned files. Known failure mode: a client wait-timeout can kill the hook mid-run before its memory commit; `npm run memory` is the idempotent catch-up.
 - The generated hook script is never committed (embeds local machine paths) — kept in the managed gitignore block; fresh clones re-arm via `npm run setup`. API key: 0600 file in a user-level config dir outside any repo, resolved env-var-first; `npm run key` is a hidden no-echo TTY prompt (piped stdin works for scripts; passing the key as an argument discouraged).
 
 Session-summary layer:
@@ -51,7 +52,9 @@ Agent-memory sync:
 
 Rules: memory is tool-owned — never hand-edit `.memory/` contents, regenerate via the CLI. Commit code first, memory follows (hook produces the memory commit). Commit in logical steps; never reintroduce tools-in; PR push/open is manual; never amend already-pushed commits — fix on a branch + PR, force-push with lease.
 
+Private docs: `product-docs` symlink at the repo root points into a separate personal docs repo; ignored via a root-anchored `/product-docs` gitignore entry (only the link is ignored). It resolves only on the user's machine and is absent from clones — intentional, keeps the docs private.
+
 Pending:
-- Session 5 landing unconfirmed at summary time: the hook's memory commit was interrupted by a timeout; manual idempotent catch-up started. Uncommitted at that point: hook/key sources and tests, cli/writer/triage/backfill/agents changes, package.json, .gitignore block, trimmed AGENTS.md.
+- A follow-up feature commit was made with a longer wait to let the hook finish on its own; its hook outcome not yet confirmed.
 - Target-repo artifacts (summaries, decisions.tsv, repo.md) uncommitted pending user review; tool changes on branch `multi-agent-backfill` off main (PR/push manual).
 - Structural privacy design for ever sharing raw inputs; optional deterministic secret-pattern post-check.
