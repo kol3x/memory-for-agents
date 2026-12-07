@@ -13,7 +13,7 @@ pi:01a21c76-f99d-76d7-97f2-0a98bdc6dd36	skip	no file changes (reads/Q&A only)
 pi:01a23177-f04b-7369-a13c-316c5e99fc1b	skip	no file changes (reads/Q&A only)
 pi:01a24055-1101-7073-9c7f-834e09ca4db5	skip	no file changes (reads/Q&A only)
 pi:01a2408b-20d7-7073-9c7f-83510973afe0	skip	untraceable changes, ambiguous — default skip
-pi:01a240ff-86df-72ce-8c26-773b920e05be	keep	edits landed in later commits
+pi:01a240ff-86df-72ce-8c26-773b920e05be	skip	local setup details, false positive	manual
 pi:01a24100-cb3b-72ce-8c26-773da2ed43fb	skip	no file changes (reads/Q&A only)
 pi:01a24fcd-6c68-709d-aedd-5414165a5da2	skip	no file changes (reads/Q&A only)
-pi:01a24fd6-56ce-73eb-8b1a-e0cda2321c95	keep	4 commits in session window
+pi:01a24fd6-56ce-73eb-8b1a-e0cda2321c95	keep	6 commits in session window
