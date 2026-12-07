@@ -43,6 +43,13 @@ export function summaryPath(cwd: string, index: number, name: string): string {
   return join(sessionsDir(cwd), `${index}-${name}.md`);
 }
 
+/** Body of a summary file: everything after the frontmatter block. */
+export function stripFrontmatter(content: string): string {
+  if (!content.startsWith("---\n")) return content.trim();
+  const end = content.indexOf("\n---\n", 4);
+  return end === -1 ? content.trim() : content.slice(end + 5).trim();
+}
+
 /**
  * Fingerprint of a session's transcript: anything that changes the
  * transcript (new messages, tool activity, spend) makes its summary stale.

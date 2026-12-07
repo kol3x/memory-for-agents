@@ -16,9 +16,12 @@ describe("prompt builder", () => {
     expect(p.user).toContain("[user] hi");
   });
 
-  it("includes existing summary when updating", () => {
+  it("includes existing summary when updating, labeled body-only", () => {
     const p = buildPrompt({ ...base, existingSummary: "Prior summary text." });
-    expect(p.user).toContain("Existing summary: Prior summary text.");
+    expect(p.user).toContain("Existing summary (body only");
+    expect(p.user).toContain("Prior summary text.");
+    expect(p.user).toContain("Never repeat metadata blocks");
+    expect(p.user).toContain("Merge overlapping points");
   });
 
   it("tells the model not to invent tool details", () => {

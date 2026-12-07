@@ -8,6 +8,7 @@ import {
   findExistingSummary,
   nextIndex,
   sourceFingerprint,
+  stripFrontmatter,
 } from "./writer.js";
 import type { DiscoveredSession } from "./discovery.js";
 
@@ -75,7 +76,10 @@ export async function summarizeSession(
   const existing = findExistingSummary(cwd, session.sessionId);
   const result = await runPipeline(transcript, {
     llm: opts.llm,
-    existingSummary: opts.existingSummary ?? existing?.content,
+    // update context is the summary BODY only — frontmatter is metadata the
+    // writer owns; feeding it back made models echo (and stack) it
+    existingSummary:
+      opts.existingSummary ?? (existing ? stripFrontmatter(existing.content) : undefined),
   });
   const name = existing?.name ?? slugify(result.name ?? session.title ?? sessionName(transcript));
   const index = existing?.index ?? opts.index ?? nextIndex(cwd);
