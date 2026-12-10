@@ -8,8 +8,9 @@ import { syncAgents } from "./agents.js";
 import { openRouterClient, type LlmClient } from "./summarizer.js";
 import { resolveApiKey, storeKey, keyFilePath, readHidden } from "./keys.js";
 import { discoverSessions } from "./discovery.js";
-import { runTriage, loadDecisions, loadDecisionRows, mergeDecisions, renderDecisionRows } from "./triage.js";
-import { runBackfill } from "./backfill.js";
+import { runTriage, loadDecisions, loadDecisionRows, mergeDecisions, renderDecisionRows, ensureInstallMarker, readInstallMarker } from "./triage.js";
+import { runBackfill, type BackfillRoute } from "./backfill.js";
+import type { DiscoveredSession } from "./discovery.js";
 import { runHook, installHook, type HookResult } from "./hook.js";
 import { sessionName, slugify } from "./naming.js";
 import {
@@ -28,8 +29,8 @@ import {
  *   npx tsx src/cli.ts <session.jsonl> [--debug] [--existing <summary-file>]
  *   npx tsx src/cli.ts --repo
  *   npx tsx src/cli.ts --sync-agents [--agents claude,gemini]
- *   npx tsx src/cli.ts --triage <repo-path> [--dry-run]
- *   npx tsx src/cli.ts --backfill <repo-path> [--concurrency N] [--limit N] [--decisions <file>]
+ *   npx tsx src/cli.ts --triage <repo-path> [--all] [--dry-run]
+ *   npx tsx src/cli.ts --backfill <repo-path> [--all] [--concurrency N] [--limit N] [--decisions <file>]
  *   npx tsx src/cli.ts --hook [repo-path] [--dry-run]   (what the post-commit hook runs)
  *   npx tsx src/cli.ts --setup-hook                     (install the hook into this repo)
  *   npx tsx src/cli.ts --set-key [key]                  (store the key; bare `npm run key`
@@ -55,6 +56,7 @@ function parseArgs(argv: string[]) {
   let concurrency: number | undefined;
   let limit: number | undefined;
   let decisions: string | undefined;
+  let all = false;
   let hook = false;
   let setupHook = false;
   let setKey: string | undefined;
@@ -71,13 +73,14 @@ function parseArgs(argv: string[]) {
     else if (a === "--concurrency") concurrency = Number(argv[++i]);
     else if (a === "--limit") limit = Number(argv[++i]);
     else if (a === "--decisions") decisions = argv[++i];
+    else if (a === "--all") all = true;
     else if (a === "--hook") hook = true;
     else if (a === "--setup-hook") setupHook = true;
     else if (a === "--set-key") setKey = argv[++i] ?? "";
     else if (a === "--agents") agents = (argv[++i] ?? "").split(",").map((s) => s.trim()).filter(Boolean);
     else positional.push(a);
   }
-  return { positional, debug, existing, repo, syncAgentsFlag, triage, backfill, dryRun, concurrency, limit, decisions, hook, setupHook, setKey, agents };
+  return { positional, debug, existing, repo, syncAgentsFlag, triage, backfill, dryRun, concurrency, limit, decisions, all, hook, setupHook, setKey, agents };
 }
 
 function reportGitignore(state: "created" | "updated" | "unchanged") {
@@ -107,16 +110,23 @@ function reportHook(r: HookResult) {
   for (const n of r.notes) console.log(`memory: ${n}`);
 }
 
-/** one chained repo-memory update after summaries are written; non-fatal */
-async function chainRepoMemory(cwd: string, llm: LlmClient, agents: string[]) {
+/** one chained repo-memory update after summaries are written; non-fatal.
+ *  `history` carries the ephemeral historical digests from a backfill run. */
+async function chainRepoMemory(
+  cwd: string,
+  llm: LlmClient,
+  agents: string[],
+  history?: { bodies: string[]; sha: string; cost: number },
+) {
   try {
-    const repoResult = await updateRepoMemory({ cwd, llm });
+    const repoResult = await updateRepoMemory({ cwd, llm, history });
     if (repoResult) {
       console.log(
         `repo memory updated (sessions: ${repoResult.included.map((s) => s.index).join(", ")}` +
           (repoResult.dropped.length ? `; dropped: ${repoResult.dropped.join(", ")}` : "") +
+          (repoResult.historyBaked ? "; history baked" : "") +
           ")",
-      );
+    );
     }
     // agent entry points follow the repo memory (managed block + existing
     // shims); shim creation stays on demand via --agents
@@ -154,6 +164,8 @@ async function main() {
     const repoPath = args.positional[0] ?? process.cwd();
     const inst = installHook(repoPath);
     console.log(`.githooks/post-commit ${inst.hook}; core.hooksPath ${inst.hooksPath}`);
+    if (inst.installMarker === "created")
+      console.log("install marker written — sessions from before today stay off the repo memory (--all includes them)");
     return;
   }
 
@@ -179,9 +191,29 @@ async function main() {
     const repoPath = sessionPath ?? process.cwd();
     const sessions = discoverSessions(repoPath);
     console.log(`discovered ${sessions.length} sessions in ${repoPath}`);
-    const result = runTriage(sessions, repoPath);
+    // dry run writes nothing — an absent marker is previewed at now
+    const existingMarker = readInstallMarker(repoPath);
+    const marker =
+      existingMarker !== null
+        ? { ts: existingMarker, created: false }
+        : args.dryRun
+          ? { ts: Date.now(), created: false }
+          : ensureInstallMarker(repoPath);
+    if (marker.created)
+      console.log(
+        `install marker written (${new Date(marker.ts).toISOString().slice(0, 10)}) — sessions ending before it default to skip`,
+      );
+    const result = runTriage(sessions, repoPath, args.all ? {} : { installCutoffMs: marker.ts });
     const { stats } = result;
-    console.log(`total: ${stats.total}  keep: ${stats.keep}  skip: ${stats.skip}`);
+    const predates = result.scorecards.filter((c) => c.reason.startsWith("predates install"));
+    const repoOnly = predates.filter((c) => c.verdict === "keep").length;
+    const skippedHistory = predates.length - repoOnly;
+    console.log(
+      `total: ${stats.total}  keep: ${stats.keep}  skip: ${stats.skip}` +
+        (predates.length > 0 && !args.all
+          ? `  (history: ${repoOnly} repo-memory-only, ${skippedHistory} skipped — rerun with --all for full summaries)`
+          : ""),
+    );
     if (!args.dryRun) {
       const dir = join(repoPath, ".memory", "triage");
       mkdirSync(dir, { recursive: true });
@@ -211,8 +243,35 @@ async function main() {
     const llm = openRouterClient({ apiKey, model });
     const decisionsFile =
       args.decisions ?? join(repoPath, ".memory", "triage", "decisions.tsv");
+    ensureInstallMarker(repoPath);
+    const discovered = discoverSessions(repoPath);
+    if (args.all) {
+      // explicit opt-in: re-triage without the install cutoff so historical
+      // sessions get real heuristic verdicts; the ledger refreshes in place
+      // (pinned manual rows survive; the next hook run bakes the cutoff back)
+      const allTriage = runTriage(discovered, repoPath);
+      const rows = mergeDecisions(allTriage.scorecards, loadDecisionRows(decisionsFile));
+      mkdirSync(dirname(decisionsFile), { recursive: true });
+      writeFileSync(decisionsFile, renderDecisionRows(rows));
+      console.log(
+        `--all: re-triaged without install cutoff — keep: ${allTriage.stats.keep}  skip: ${allTriage.stats.skip}`,
+      );
+    }
     const decisions = loadDecisions(decisionsFile);
-    const sessions = discoverSessions(repoPath).filter((s) => {
+    const rows = loadDecisionRows(decisionsFile);
+    const rowByKey = new Map(rows.map((r) => [r.key, r]));
+    // routing: pre-install keeps feed the repo memory only (ephemeral bake,
+    // nothing stored per-session) unless the user pinned them manually or
+    // asked for --all; everything else gets a full committed summary
+    const route = (s: DiscoveredSession): BackfillRoute => {
+      if (args.all) return "summary";
+      const row = rowByKey.get(`${s.agent}:${s.sessionId}`);
+      if (row?.manual) return "summary";
+      if (row && !row.manual && row.verdict === "keep" && row.reason === "predates install (repo memory only)")
+        return "history";
+      return "summary";
+    };
+    const sessions = discovered.filter((s) => {
       const v = decisions.get(`${s.agent}:${s.sessionId}`);
       if (v === "keep") return true;
       if (v === undefined)
@@ -228,6 +287,7 @@ async function main() {
       llm,
       concurrency: args.concurrency ?? 5,
       limit: args.limit,
+      route,
       onResult: (o) => {
         if (o.status === "summarized")
           console.log(`✓ ${o.index}-${o.name}`);
@@ -236,12 +296,31 @@ async function main() {
       },
     });
     console.log(
-      `summarized: ${result.summarized}  already had summaries: ${result.skippedExisting}  failed: ${result.failed}  backfill LLM cost: $${result.llmCostUsd.toFixed(4)}`,
+      `summarized: ${result.summarized}  baked into repo memory: ${result.historyCount}  already had summaries: ${result.skippedExisting}  failed: ${result.failed}  backfill LLM cost: $${result.llmCostUsd.toFixed(4)}`,
     );
+    if (result.history)
+      console.log(
+        `history: ${result.historyCount} session(s) digested ephemerally — merged into repo.md, no summary files stored`,
+      );
     if (result.failed > 0)
       console.error("rerun --backfill to retry failed sessions (existing summaries are skipped)");
+    if (!args.all) {
+      const predates = rows.filter((r) => r.reason.startsWith("predates install"));
+      const skippedHistory = predates.filter((r) => r.verdict === "skip").length;
+      if (skippedHistory > 0)
+        console.log(
+          `history: ${skippedHistory} pre-install session(s) skipped as low-value — rerun with --all to include all history`,
+        );
+    }
 
-    await chainRepoMemory(repoPath, llm, args.agents);
+    await chainRepoMemory(
+      repoPath,
+      llm,
+      args.agents,
+      result.history
+        ? { bodies: result.history.bodies, sha: result.history.sha, cost: result.history.costUsd }
+        : undefined,
+    );
     return;
   }
 
