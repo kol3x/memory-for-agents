@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
-import { bashMutationKind, classifyTool, extractEditPaths, gitHistory, scorecard } from "../src/triage.js";
+import { mkdtempSync, writeFileSync, readFileSync, mkdirSync, rmSync } from "node:fs";
+import { bashMutationKind, classifyTool, extractEditPaths, gitHistory, scorecard, ensureInstallMarker, readInstallMarker, installMarkerPath, mergeDecisions } from "../src/triage.js";
 import type { GitCommit } from "../src/triage.js";
 import type { DiscoveredSession } from "../src/discovery.js";
 import type { NormalizedTranscript } from "../src/types.js";
@@ -114,6 +114,37 @@ describe("gitHistory", () => {
       expect(hist.length).toBe(2);
       expect(hist[0].files).toEqual(["b.txt"]); // newest first
       expect(hist[1].files).toEqual(["a.txt"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("install marker", () => {
+  it("is created on first touch with the given time and never re-dated", () => {
+    const dir = mkdtempSync(join(tmpdir(), "triage-marker-"));
+    try {
+      expect(readInstallMarker(dir)).toBeNull();
+      const ts = Date.parse("2026-06-01T00:00:00Z");
+      expect(ensureInstallMarker(dir, ts)).toEqual({ ts, created: true });
+      expect(readInstallMarker(dir)).toBe(ts);
+      expect(readFileSync(installMarkerPath(dir), "utf-8")).toBe("2026-06-01T00:00:00.000Z\n");
+      // idempotent: a later call reads, never rewrites
+      expect(ensureInstallMarker(dir, ts + 1000)).toEqual({ ts, created: false });
+      expect(readFileSync(installMarkerPath(dir), "utf-8")).toBe("2026-06-01T00:00:00.000Z\n");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("treats missing or unparsable content as absent", () => {
+    const dir = mkdtempSync(join(tmpdir(), "triage-marker-"));
+    try {
+      mkdirSync(join(dir, ".memory", "triage"), { recursive: true });
+      writeFileSync(installMarkerPath(dir), "not a date\n");
+      expect(readInstallMarker(dir)).toBeNull();
+      const ts = Date.parse("2026-07-01T00:00:00Z");
+      expect(ensureInstallMarker(dir, ts)).toEqual({ ts, created: true }); // self-heals
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -269,5 +300,126 @@ describe("scorecard verdicts", () => {
     const t = fakeTranscript({ messages: [{ role: "assistant", timestamp: Date.parse("2026-06-01T10:00:00Z"), text: "hi" }] });
     const sc = scorecard(fakeSession(), t, [], REPO);
     expect(sc.verdict).toBe("skip");
+  });
+
+  describe("install cutoff", () => {
+    const cutoff = Date.parse("2026-06-02T00:00:00Z");
+    const editTranscript = () =>
+      fakeTranscript({
+        messages: [
+          { role: "user", timestamp: Date.parse("2026-06-01T10:00:00Z"), text: "ship it" },
+          { role: "assistant", timestamp: Date.parse("2026-06-01T10:10:00Z"), text: "ok", toolCalls: [edit] },
+        ],
+      });
+
+    it("keeps a pre-cutoff session with real work as repo-memory-only", () => {
+      // without the cutoff this is a keep (commit in window + changes); with
+      // it, the session feeds the ephemeral repo bake, not a summary file
+      const sc = scorecard(fakeSession(), editTranscript(), [commitAt("2026-06-01T10:05:00Z")], REPO, {
+        installCutoffMs: cutoff,
+      });
+      expect(sc.verdict).toBe("keep");
+      expect(sc.reason).toBe("predates install (repo memory only)");
+    });
+
+    it("skips a pre-cutoff docs-only session entirely", () => {
+      const t = fakeTranscript({
+        messages: [
+          { role: "user", timestamp: Date.parse("2026-06-01T10:00:00Z"), text: "update the wiki" },
+          {
+            role: "assistant",
+            timestamp: Date.parse("2026-06-01T10:10:00Z"),
+            text: "ok",
+            toolCalls: [{ id: "1", name: "edit", arguments: { path: "docs/product-wiki.md" } }],
+          },
+        ],
+      });
+      const sc = scorecard(fakeSession(), t, [commitAt("2026-06-02T00:00:01Z", ["docs/product-wiki.md"])], REPO, {
+        installCutoffMs: cutoff,
+      });
+      expect(sc.verdict).toBe("skip");
+      expect(sc.reason).toContain("docs/tests/config only");
+    });
+
+    it("skips a pre-cutoff ops/bookkeeping session (bash chore, no content edits)", () => {
+      const t = fakeTranscript({
+        messages: [
+          { role: "user", timestamp: Date.parse("2026-06-01T10:00:00Z"), text: "pull main and commit gradually" },
+          {
+            role: "assistant",
+            timestamp: Date.parse("2026-06-01T10:10:00Z"),
+            text: "ok",
+            toolCalls: [
+              edit,
+              ...Array.from({ length: 12 }, (_, i) => ({
+                id: `b${i}`,
+                name: "bash",
+                arguments: { command: "git add . && git commit -m x" },
+              })),
+            ],
+          },
+        ],
+      });
+      const sc = scorecard(fakeSession(), t, [commitAt("2026-06-01T10:05:00Z")], REPO, {
+        installCutoffMs: cutoff,
+      });
+      expect(sc.verdict).toBe("skip");
+      expect(sc.reason).toContain("ops/bookkeeping");
+    });
+
+    it("leaves post-cutoff sessions to the heuristics even when docs-only", () => {
+      const t2 = fakeTranscript({
+        messages: [
+          { role: "user", timestamp: Date.parse("2026-06-03T10:00:00Z"), text: "update the wiki" },
+          {
+            role: "assistant",
+            timestamp: Date.parse("2026-06-03T10:10:00Z"),
+            text: "ok",
+            toolCalls: [{ id: "1", name: "edit", arguments: { path: "docs/product-wiki.md" } }],
+          },
+        ],
+      });
+      const sc = scorecard(fakeSession(), t2, [commitAt("2026-06-03T10:05:00Z", ["docs/product-wiki.md"])], REPO, {
+        installCutoffMs: cutoff,
+      });
+      expect(sc.verdict).toBe("keep");
+      expect(sc.reason).toBe("1 commit in session window");
+    });
+
+    it("leaves a session that ended after the cutoff to the heuristics", () => {
+      const sc = scorecard(fakeSession(), editTranscript(), [commitAt("2026-06-01T10:05:00Z")], REPO, {
+        installCutoffMs: Date.parse("2026-05-01T00:00:00Z"),
+      });
+      expect(sc.verdict).toBe("keep");
+    });
+
+    it("a manual keep pin overrides the machine routing", () => {
+      const card = scorecard(fakeSession(), editTranscript(), [commitAt("2026-06-01T10:05:00Z")], REPO, {
+        installCutoffMs: cutoff,
+      });
+      expect(card.verdict).toBe("keep");
+      const rows = mergeDecisions([card], [{ key: "pi:s-1", verdict: "keep", reason: "human review", manual: true }]);
+      expect(rows[0]).toEqual({ key: "pi:s-1", verdict: "keep", reason: "human review", manual: true });
+    });
+
+    it("a manual keep pin overrides the machine routing", () => {
+      const card = scorecard(fakeSession(), editTranscript(), [commitAt("2026-06-01T10:05:00Z")], REPO, {
+        installCutoffMs: cutoff,
+      });
+      expect(card.verdict).toBe("keep");
+      const rows = mergeDecisions([card], [{ key: "pi:s-1", verdict: "keep", reason: "human review", manual: true }]);
+      expect(rows[0]).toEqual({ key: "pi:s-1", verdict: "keep", reason: "human review", manual: true });
+    });
+
+    it("skips a session whose end cannot be dated under the cutoff (ambiguous → skip)", () => {
+      const t = fakeTranscript({
+        messages: [{ role: "user", text: "timestampless" }],
+        startedAt: undefined,
+      });
+      const s = fakeSession({ startedAt: undefined, updatedAt: undefined, load: () => t });
+      const sc = scorecard(s, t, [], REPO, { installCutoffMs: cutoff });
+      expect(sc.verdict).toBe("skip");
+      expect(sc.reason).toBe("predates install (memory installed later)");
+    });
   });
 });
