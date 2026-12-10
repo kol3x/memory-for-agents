@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { join, resolve, isAbsolute, relative } from "node:path";
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import type { NormalizedTranscript } from "./types.js";
 import type { DiscoveredSession } from "./discovery.js";
 
@@ -20,9 +20,15 @@ import type { DiscoveredSession } from "./discovery.js";
  *
  * Human review of the manifest can flip any verdict; edited calls win.
  *
+ * History opt-out: an install marker records when memory came to a repo.
+ * Sessions that ended before it default to skip — a new adopter starts with
+ * zero historical summaries to review; `--all` (triage/backfill) lifts the
+ * cutoff for a run, and manual pins still win over the machine verdict.
+ *
  * Artifacts (in <repo>/.memory/triage/):
  *   manifest.md    — human review table, contains snippets → local only
  *   decisions.tsv  — machine verdicts, no snippets → safe to commit
+ *   installed      — install marker (ISO date), tool-owned, committable
  */
 
 export type Verdict = "keep" | "skip";
@@ -62,6 +68,8 @@ export interface TriageScorecard {
 export interface TriageOptions {
   /** treat "landed" as requiring this many later commits touching the files */
   minLaterCommits?: number;
+  /** sessions ending before this default to skip (install marker); absent → no cutoff */
+  installCutoffMs?: number;
 }
 
 const DEFAULTS = { minLaterCommits: 1 };
@@ -342,6 +350,26 @@ export function scorecard(
     reason = "edits never landed in later commits (dropped work)";
   }
 
+  if (opts.installCutoffMs !== undefined && (endedMs === undefined || endedMs < opts.installCutoffMs)) {
+    // History default: the tool wasn't there for these sessions, so they don't
+    // get committed summaries (nothing the user must review before sharing).
+    // Real work still feeds the repo memory via a one-shot ephemeral bake.
+    // Low-value shapes — learned from manual culls of real backfill output —
+    // skip entirely: docs/wiki-only edits, test/config-only churn, and
+    // ops/bookkeeping sessions (branch juggling, commit chores).
+    if (verdict === "keep") {
+      const trait = lowValueTrait(changedPaths, tools);
+      if (trait) {
+        verdict = "skip";
+        reason = `predates install; ${trait}`;
+      } else {
+        reason = "predates install (repo memory only)";
+      }
+    } else {
+      reason = "predates install (memory installed later)";
+    }
+  }
+
   return {
     ref: session.ref,
     sessionId: transcript.sessionId,
@@ -364,6 +392,74 @@ export function scorecard(
     verdict,
     reason,
   };
+}
+
+/**
+ * Docs, tests, config, CI, lockfiles — everything that is not product source.
+ * Sessions touching only these carry little durable knowledge beyond the diff
+ * itself, so historical ones are skipped instead of digested.
+ */
+export function isNonSourcePath(p: string): boolean {
+  const base = p.split("/").pop() ?? p;
+  const dir = p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "";
+  if (/\.md$/i.test(base) || /(^|\/)readme/i.test(p) || /wiki/i.test(p)) return true;
+  if (/(^|\.)(test|spec)\.[^.]+$/i.test(base)) return true;
+  if (/\.(json|jsonc|ya?ml|toml|lock|txt|cfg|ini|env)/i.test(base)) return true;
+  if (/\.config\./i.test(base) || /^[._]/.test(base)) return true;
+  if (dir === ".github" || dir.startsWith(".github/")) return true;
+  return false;
+}
+
+/**
+ * Low-value session shapes for historical triage — derived from manual culls
+ * of real backfill output (the sessions a user deleted from the keep set).
+ * Returns a short trait description, or null when the session looks like
+ * regular product work.
+ */
+export function lowValueTrait(
+  changedPaths: string[],
+  tools: { writeLike: number; bashContent: number; bash: number },
+): string | null {
+  if (changedPaths.length > 0 && changedPaths.every(isNonSourcePath))
+    return "docs/tests/config only — low memory value";
+  if (tools.writeLike <= 1 && tools.bashContent === 0 && tools.bash >= 10)
+    return "ops/bookkeeping (no content edits) — low memory value";
+  return null;
+}
+
+// ---------------------------------------------------------------------------
+// Install marker
+// ---------------------------------------------------------------------------
+
+/** ISO-date marker recording when memory came to a repo; tool-owned, committed. */
+export function installMarkerPath(repoPath: string): string {
+  return join(repoPath, ".memory", "triage", "installed");
+}
+
+/** Epoch ms of the install marker; null when missing or unparsable. */
+export function readInstallMarker(repoPath: string): number | null {
+  try {
+    const ts = Date.parse(readFileSync(installMarkerPath(repoPath), "utf-8").trim());
+    return Number.isFinite(ts) ? ts : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Read the install marker, writing it at `now` on first touch — every entry
+ * point (setup, triage, backfill, hook) creates it, so the cutoff applies
+ * from the tool's first contact with a repo. Idempotent.
+ */
+export function ensureInstallMarker(
+  repoPath: string,
+  now = Date.now(),
+): { ts: number; created: boolean } {
+  const existing = readInstallMarker(repoPath);
+  if (existing !== null) return { ts: existing, created: false };
+  mkdirSync(join(repoPath, ".memory", "triage"), { recursive: true });
+  writeFileSync(installMarkerPath(repoPath), new Date(now).toISOString() + "\n");
+  return { ts: now, created: true };
 }
 
 // ---------------------------------------------------------------------------

@@ -10,34 +10,53 @@ import {
   sourceFingerprint,
   stripFrontmatter,
 } from "./writer.js";
+import { historyFingerprint } from "./repo.js";
 import type { DiscoveredSession } from "./discovery.js";
 
 /**
- * Backfill: summarize historical sessions that triage marked keep.
+ * Backfill: process historical sessions that triage marked keep.
  *
- * Concurrent (pool), skips sessions that already have a summary, writes
- * summaries + shaped inputs like the single-session flow, and leaves the
- * chained repo-memory update to the caller (one update for the whole run).
- * Indices are pre-allocated chronologically so files sort by session date
- * regardless of LLM completion order.
+ * Two destinations, decided by the caller-supplied `route`:
+ *   summary — full summary written to .memory/sessions/ (committed)
+ *   history — ephemeral digest: summarized in memory, merged into the repo
+ *             memory in one bake, never written to disk or tracked
+ *             per-session (nothing the user must review before sharing)
+ *
+ * Concurrent (pool), skips sessions that already have a summary, and leaves
+ * the chained repo-memory update to the caller (one update for the whole
+ * run, carrying the history bake). Indices are pre-allocated chronologically
+ * so files sort by session date regardless of LLM completion order.
  */
+
+export type BackfillRoute = "summary" | "history";
 
 export interface BackfillOptions {
   llm: LlmClient;
   concurrency?: number;
   /** process at most N sessions (pilot runs) */
   limit?: number;
+  /** per-session destination; default "summary" for everything */
+  route?: (session: DiscoveredSession) => BackfillRoute;
   /** progress callback per completed session */
   onResult?: (o: BackfillOutcome) => void;
 }
 
 export interface BackfillOutcome {
   session: DiscoveredSession;
-  status: "summarized" | "skipped-existing" | "failed";
+  status: "summarized" | "history" | "skipped-existing" | "failed";
   path?: string;
   name?: string;
   index?: number;
   error?: string;
+}
+
+export interface HistoryBake {
+  /** ephemeral digest bodies, chronological */
+  bodies: string[];
+  /** fingerprint of the historical session set (idempotency key) */
+  sha: string;
+  /** the sessions' own LLM spend, rounded up per session */
+  costUsd: number;
 }
 
 export interface BackfillResult {
@@ -45,9 +64,13 @@ export interface BackfillResult {
   /** total USD spent by the backfill's own LLM calls */
   llmCostUsd: number;
   summarized: number;
+  /** sessions digested ephemerally into the repo memory */
+  historyCount: number;
   skippedExisting: number;
   failed: number;
   gitignore: "created" | "updated" | "unchanged";
+  /** present when any session was routed to the ephemeral history bake */
+  history?: HistoryBake;
 }
 
 export interface SummarizedSession {
@@ -135,12 +158,17 @@ export async function runBackfill(
   cwd: string,
   opts: BackfillOptions,
 ): Promise<BackfillResult> {
-  // sessions without an existing summary, in chronological order
+  const routeOf = (s: DiscoveredSession): BackfillRoute => opts.route?.(s) ?? "summary";
+  // sessions without an existing summary, in chronological order; a history-
+  // routed session that already has a summary stays in the normal flow
   const todo = sessions.filter((s) => findExistingSummary(cwd, s.sessionId) === null);
-  const limited = opts.limit ? todo.slice(0, opts.limit) : todo;
+  const summaries = todo.filter((s) => routeOf(s) === "summary");
+  const history = todo.filter((s) => routeOf(s) === "history");
+  const limited = opts.limit ? summaries.slice(0, opts.limit) : summaries;
 
   // pre-allocate indices so concurrent writes never race and files stay
-  // chronological (discovery order = session start order)
+  // chronological (discovery order = session start order); history sessions
+  // write no files, so they consume no index
   const base = nextIndex(cwd);
   const indexByRef = new Map(limited.map((s, i) => [s.ref, base + i]));
 
@@ -148,23 +176,40 @@ export async function runBackfill(
   const outcomes: BackfillOutcome[] = [];
   const gitignore = ensureGitignore(cwd);
 
-  const results = await pool(limited, opts.concurrency ?? 5, async (session) => {
-    const r = await summarizeSession(session, cwd, {
-      llm: opts.llm,
-      index: indexByRef.get(session.ref),
-    });
-    llmCostUsd += r.costUsd;
-    return {
-      session,
-      status: "summarized" as const,
-      path: r.file,
-      name: r.name,
-      index: r.index,
-    };
-  });
+  const [summaryResults, historyResults] = await Promise.all([
+    pool(limited, opts.concurrency ?? 5, async (session) => {
+      const r = await summarizeSession(session, cwd, {
+        llm: opts.llm,
+        index: indexByRef.get(session.ref),
+      });
+      llmCostUsd += r.costUsd;
+      return {
+        session,
+        status: "summarized" as const,
+        path: r.file,
+        name: r.name,
+        index: r.index,
+      };
+    }),
+    pool(history, opts.concurrency ?? 5, async (session) => {
+      // ephemeral: summarize in memory, persist nothing — no summary file,
+      // no shaped input; the digest is merged into the repo memory once
+      const transcript = session.load();
+      const result = await runPipeline(transcript, { llm: opts.llm });
+      const cost = roundCostUp(result.usage?.cost ?? 0);
+      llmCostUsd += cost;
+      return {
+        session,
+        body: result.summary,
+        cost,
+        sha: sourceFingerprint(transcript),
+        startedAt: transcript.startedAt ?? session.startedAt ?? "",
+      };
+    }),
+  ]);
 
-  for (let i = 0; i < results.length; i++) {
-    const r = results[i];
+  for (let i = 0; i < summaryResults.length; i++) {
+    const r = summaryResults[i];
     const session = limited[i];
     if (r.status === "fulfilled") {
       outcomes.push(r.value);
@@ -175,6 +220,38 @@ export async function runBackfill(
       outcomes.push(o);
       opts.onResult?.(o);
     }
+  }
+
+  let historyBake: HistoryBake | undefined;
+  const historyDone: {
+    session: DiscoveredSession;
+    body: string;
+    cost: number;
+    sha: string;
+    startedAt: string;
+  }[] = [];
+  for (let i = 0; i < historyResults.length; i++) {
+    const r = historyResults[i];
+    const session = history[i];
+    if (r.status === "fulfilled") {
+      historyDone.push(r.value);
+      const o: BackfillOutcome = { session, status: "history" };
+      outcomes.push(o);
+      opts.onResult?.(o);
+    } else {
+      const reason = r.reason instanceof Error ? r.reason.message : String(r.reason);
+      const o: BackfillOutcome = { session, status: "failed", error: reason };
+      outcomes.push(o);
+      opts.onResult?.(o);
+    }
+  }
+  if (historyDone.length > 0) {
+    historyDone.sort((a, b) => a.startedAt.localeCompare(b.startedAt));
+    historyBake = {
+      bodies: historyDone.map((h) => h.body),
+      sha: historyFingerprint(historyDone.map((h) => ({ sessionId: h.session.sessionId, sha: h.sha }))),
+      costUsd: roundCostUp(historyDone.reduce((acc, h) => acc + h.cost, 0)),
+    };
   }
 
   // sessions not processed (skipped-existing or beyond limit)
@@ -193,8 +270,10 @@ export async function runBackfill(
     outcomes,
     llmCostUsd,
     summarized: outcomes.filter((o) => o.status === "summarized").length,
+    historyCount: outcomes.filter((o) => o.status === "history").length,
     skippedExisting: outcomes.filter((o) => o.status === "skipped-existing").length,
     failed: outcomes.filter((o) => o.status === "failed").length,
     gitignore,
+    history: historyBake,
   };
 }
