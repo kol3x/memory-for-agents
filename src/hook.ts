@@ -9,6 +9,9 @@ import {
   mergeDecisions,
   loadDecisionRows,
   renderDecisionRows,
+  ensureInstallMarker,
+  readInstallMarker,
+  installMarkerPath,
   type DecisionRow,
 } from "./triage.js";
 import { summarizeSession } from "./backfill.js";
@@ -27,7 +30,8 @@ import {
  * that did the work, a committer-only session, a human at a terminal), the
  * same deterministic steps run afterwards.
  *
- *   re-triage this repo's sessions   (no LLM; verdicts may flip as edits land)
+ *   re-triage this repo's sessions   (no LLM; verdicts may flip as edits land;
+ *                                     sessions predating the install marker skip)
  *   summarize keep ∧ stale sessions  (stale = summary fingerprint ≠ transcript)
  *   repo memory + agent entry points (chained, as in every other mode)
  *   commit what the tool wrote       (and only that)
@@ -215,6 +219,8 @@ export interface HookInstall {
   hook: "created" | "updated" | "unchanged";
   /** core.hooksPath in the repo's local config */
   hooksPath: "set" | "updated" | "unchanged";
+  /** install marker written on first setup (starts the history cutoff) */
+  installMarker: "created" | "existing";
 }
 
 /**
@@ -223,6 +229,7 @@ export interface HookInstall {
  * replaced — it is tool-owned, like the managed blocks.
  */
 export function installHook(repoPath: string): HookInstall {
+  const marker = ensureInstallMarker(repoPath);
   const dir = join(repoPath, HOOK_DIR);
   const file = join(dir, HOOK_FILE);
   const script = renderHookScript(process.execPath, toolDir());
@@ -235,9 +242,9 @@ export function installHook(repoPath: string): HookInstall {
   ensureGitignore(repoPath);
 
   const current = git(repoPath, ["config", "--get", "core.hooksPath"], { allowFail: true });
-  if (current === HOOK_DIR) return { hook, hooksPath: "unchanged" };
+  if (current === HOOK_DIR) return { hook, hooksPath: "unchanged", installMarker: marker.created ? "created" : "existing" };
   git(repoPath, ["config", "core.hooksPath", HOOK_DIR]);
-  return { hook, hooksPath: current ? "updated" : "set" };
+  return { hook, hooksPath: current ? "updated" : "set", installMarker: marker.created ? "created" : "existing" };
 }
 
 // ---------------------------------------------------------------------------
@@ -278,14 +285,35 @@ export async function runHook(repoPath: string, opts: HookOptions = {}): Promise
   if (!existsSync(join(repoPath, ".git"))) return { ...result, skipped: "not a git repository" };
   if (rebaseInProgress(repoPath)) return { ...result, skipped: "rebase or cherry-pick in progress" };
 
-  // 1. deterministic triage; pinned (manual) rows win over machine verdicts
+  // 1. deterministic triage; pinned (manual) rows win over machine verdicts.
+  // Sessions ending before the install marker default to skip — the hook
+  // never digs up history the tool wasn't around for. The marker is created
+  // on first touch (never in a dry run, never for a sessionless repo —
+  // those stay silent no-ops); a dry run just previews the cutoff at now.
   const sessions = opts.sessions ?? discoverSessions(repoPath);
-  const triage = runTriage(sessions, repoPath);
+  const existingMarker = readInstallMarker(repoPath);
+  const marker =
+    existingMarker !== null
+      ? { ts: existingMarker, created: false }
+      : opts.dryRun || sessions.length === 0
+        ? { ts: Date.now(), created: false }
+        : ensureInstallMarker(repoPath);
+  if (marker.created)
+    result.notes.push(
+      `install marker written (${new Date(marker.ts).toISOString().slice(0, 10)}) — sessions ending before it default to skip (--all to include history)`,
+    );
+  const triage = runTriage(sessions, repoPath, { installCutoffMs: marker.ts });
   result.rows = mergeDecisions(triage.scorecards, loadDecisionRows(decisionsPath(repoPath)));
 
-  // 2. keep ∧ stale — the work session, not the committing session
+  // 2. keep ∧ stale — the work session, not the committing session.
+  // Pre-install keeps marked "repo memory only" are excluded: their ephemeral
+  // digests are baked by --backfill, not per-commit (they have no summary
+  // file to go stale, and the hook must not create one). Manual keeps keep
+  // their own reason and are always summarized.
   const keep = new Set(
-    result.rows.filter((r) => r.verdict === "keep").map((r) => r.key),
+    result.rows
+      .filter((r) => r.verdict === "keep" && !r.reason.startsWith("predates install (repo memory only)"))
+      .map((r) => r.key),
   );
   result.stale = sessions.filter((s) => {
     if (!keep.has(`${s.agent}:${s.sessionId}`)) return false;
@@ -384,11 +412,15 @@ export async function runHook(repoPath: string, opts: HookOptions = {}): Promise
     else result.withheld.push(path);
   }
 
-  // 6. commit what the tool wrote — never a commit for decisions alone
+  // 6. commit what the tool wrote — never a commit for decisions alone.
+  // An uncommitted install marker rides along like the decisions ledger
   if (result.committed.length === 0) {
     if (decisionsChanged) result.notes.push(RIDES_ALONG);
+    else if (marker.created) result.notes.push("install marker written — committed with the next memory update");
     return result;
   }
+  if (isDirty(repoPath, rel(installMarkerPath(repoPath))))
+    result.committed.push(rel(installMarkerPath(repoPath)));
   if (decisionsChanged) result.committed.push(rel(decisionsFile));
   try {
     const sha = commitMemory(repoPath, result.committed, `Memory: ${describe(result)}`);

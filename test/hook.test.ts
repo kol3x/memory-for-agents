@@ -58,15 +58,38 @@ function workSession(id: string, editedPath = "src/a.ts"): DiscoveredSession {
   return { ref: `test:${id}`, agent: "pi", sessionId: id, startedAt: t.startedAt, load: () => t };
 }
 
-/** A read-only session — triage verdict skip ("no file changes"). */
+/** A read-only session still open around now — triage verdict skip
+ *  ("no file changes"). Timestamps sit after the install marker, like
+ *  workSession's, so the marker doesn't change its verdict. */
 function qaSession(id: string): DiscoveredSession {
   const s = workSession(id);
   const t = s.load();
   t.messages = [
-    { role: "user", timestamp: Date.now() - 60_000, text: "what does X do?" },
-    { role: "assistant", timestamp: Date.now() - 30_000, text: "it does Y" },
+    { role: "user", timestamp: Date.now() + 15_000, text: "what does X do?" },
+    { role: "assistant", timestamp: Date.now() + 30_000, text: "it does Y" },
   ];
   return { ...s, load: () => t };
+}
+
+/** A session that ended days before any install marker — would be keep by
+ *  the heuristics, but predates the tool's presence in the repo. */
+function oldWorkSession(id: string): DiscoveredSession {
+  const day = 24 * 3600_000;
+  const t: NormalizedTranscript = {
+    sessionId: id,
+    agent: "pi",
+    startedAt: new Date(Date.now() - 2 * day).toISOString(),
+    messages: [
+      { role: "user", timestamp: Date.now() - 2 * day, text: `old work of ${id}` },
+      {
+        role: "assistant",
+        timestamp: Date.now() - 2 * day + 30_000,
+        toolCalls: [{ id: "c1", name: "edit", arguments: { path: "src/a.ts" } }],
+      },
+      { role: "assistant", timestamp: Date.now() - day, text: "done" },
+    ],
+  };
+  return { ref: `test:${id}`, agent: "pi", sessionId: id, startedAt: t.startedAt, load: () => t };
 }
 
 let repos: string[] = [];
@@ -87,6 +110,9 @@ describe("installHook", () => {
     const first = installHook(r);
     expect(first.hook).toBe("created");
     expect(first.hooksPath).toBe("set");
+    expect(first.installMarker).toBe("created");
+    // install moment recorded — sessions ending before it default to skip
+    expect(readFileSync(join(r, ".memory", "triage", "installed"), "utf-8")).toMatch(/^\d{4}-/);
     const file = join(r, ".githooks", "post-commit");
     expect(statSync(file).mode & 0o111).toBeTruthy();
     expect(readFileSync(file, "utf-8")).toBe(renderHookScript(process.execPath, toolDir()));
@@ -96,7 +122,7 @@ describe("installHook", () => {
     expect(readFileSync(join(r, ".gitignore"), "utf-8")).toContain(".githooks/post-commit");
     expect(sh(["check-ignore", "-q", ".githooks/post-commit"], r)).toBe("");
 
-    expect(installHook(r)).toEqual({ hook: "unchanged", hooksPath: "unchanged" });
+    expect(installHook(r)).toEqual({ hook: "unchanged", hooksPath: "unchanged", installMarker: "existing" });
   });
 
   it("replaces a hand-edited script (tool-owned) and reports an updated hooksPath", () => {
@@ -105,7 +131,7 @@ describe("installHook", () => {
     installHook(r);
     writeFileSync(file, "#!/bin/sh\necho tampered\n");
     sh(["config", "core.hooksPath", "elsewhere"], r);
-    expect(installHook(r)).toEqual({ hook: "updated", hooksPath: "updated" });
+    expect(installHook(r)).toEqual({ hook: "updated", hooksPath: "updated", installMarker: "existing" });
     expect(readFileSync(file, "utf-8")).toContain("exec");
   });
 });
@@ -130,7 +156,43 @@ describe("runHook", () => {
     expect(res.stale.map((s) => s.sessionId)).toEqual(["w"]);
     expect(lines.join("\n")).toMatch(/2 sessions: 1 keep, 1 skip/);
     expect(existsSync(decisionsPath(r))).toBe(false);
+    // a dry run writes nothing — not even the install marker
+    expect(existsSync(join(r, ".memory"))).toBe(false);
     expect(sh(["status", "--porcelain"], r)).toBe("");
+  });
+
+  it("writes the install marker on first touch and keeps pre-marker sessions off the repo", async () => {
+    const r = repo();
+    // a commit inside the old session's window, backdated so it lands there
+    // (the session predates the marker but did real, landed work)
+    const day = 24 * 3600_000;
+    const oldDate = new Date(Date.now() - 1.5 * day).toISOString();
+    execFileSync("git", ["-C", r, "commit", "-q", "--allow-empty", "-m", "old code"], {
+      env: { ...process.env, GIT_AUTHOR_DATE: oldDate, GIT_COMMITTER_DATE: oldDate },
+    });
+    const sessions = [oldWorkSession("old"), workSession("w")];
+    const res = await runHook(r, { sessions, llm: fakeLlm });
+    expect(res.notes.some((n) => n.startsWith("install marker written"))).toBe(true);
+    // only the post-marker session is summarized; the old one stays off
+    expect(res.summarized.map((s) => s.index)).toEqual([1]);
+    const rows = parseDecisions(readFileSync(decisionsPath(r), "utf-8"));
+    expect(rows.find((x) => x.key === "pi:old")).toEqual({
+      key: "pi:old",
+      verdict: "keep",
+      reason: "predates install (repo memory only)",
+      manual: false,
+    });
+    // repo-only keeps never get hook summaries — --backfill bakes them
+    // the marker itself is tool-owned and rides in the memory commit
+    expect(res.committed).toContain(join(".memory", "triage", "installed"));
+    expect(sh(["status", "--porcelain", "--", ".memory"], r)).toBe("");
+
+    // rerun: marker exists, verdicts stable, nothing to do. The run-1 memory
+    // commit landed inside w's session window, so its reason count changed →
+    // the ledger rides along with the next memory commit (never a commit of its own)
+    const again = await runHook(r, { sessions, llm: fakeLlm });
+    expect(again.notes).toEqual(["triage decisions updated — committed with the next memory update"]);
+    expect(again.commitSha).toBeUndefined();
   });
 
   it("writes the decisions ledger without a commit when nothing needs a summary", async () => {
@@ -138,7 +200,9 @@ describe("runHook", () => {
     const res = await runHook(r, { sessions: [qaSession("q")], llm: fakeLlm });
     const rows = parseDecisions(readFileSync(decisionsPath(r), "utf-8"));
     expect(rows).toEqual([{ key: "pi:q", verdict: "skip", reason: "no file changes (reads/Q&A only)", manual: false }]);
+    // the first-touch install marker waits for the next real memory commit
     expect(res.commitSha).toBeUndefined();
+    expect(res.notes.some((n) => n.includes("install marker"))).toBe(true);
     expect(sh(["rev-list", "--count", "HEAD"], r)).toBe("1");
     // and a rerun is a true no-op
     const again = await runHook(r, { sessions: [qaSession("q")], llm: fakeLlm });
@@ -159,6 +223,7 @@ describe("runHook", () => {
       join(".memory", "repo.md"),
       "AGENTS.md",
       ".gitignore", // the managed local-artifacts block, block-only → committed
+      join(".memory", "triage", "installed"), // first-touch marker rides along
       join(".memory", "triage", "decisions.tsv"),
     ]);
     expect(res.withheld).toEqual([]);
@@ -292,7 +357,7 @@ describe("runHook", () => {
     const res = await runHook(r, { sessions: [workSession("w")] });
     expect(res.stale).toHaveLength(1);
     expect(res.summarized).toEqual([]);
-    expect(res.notes[0]).toMatch(/OPENROUTER_API_KEY/);
+    expect(res.notes.some((n) => /OPENROUTER_API_KEY/.test(n))).toBe(true);
     expect(existsSync(decisionsPath(r))).toBe(true);
     expect(sh(["rev-list", "--count", "HEAD"], r)).toBe("2");
   });
@@ -307,9 +372,11 @@ describe("runHook", () => {
       encoding: "utf-8",
       env: { ...process.env, GIT_EDITOR: "true" },
     });
-    // no sessions for this repo → a silent no-op; exactly one commit, no memory dir
+    // no sessions for this repo → a silent no-op; exactly one commit, no ledger
     expect(out).not.toMatch(/memory:/);
-    expect(existsSync(join(r, ".memory"))).toBe(false);
+    // setup wrote the install marker; with no sessions the hook itself does nothing
+    expect(existsSync(join(r, ".memory", "triage", "installed"))).toBe(true);
+    expect(existsSync(decisionsPath(r))).toBe(false);
     expect(sh(["rev-list", "--count", "HEAD"], r)).toBe("2");
     expect(sh(["log", "-1", "--format=%s"], r)).toBe("user commit");
   }, 20_000);
