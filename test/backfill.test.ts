@@ -2,7 +2,7 @@ import { describe, expect, it, beforeAll } from "vitest";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync, rmSync, readdirSync } from "node:fs";
 import { runBackfill, summarizeSession } from "../src/backfill.js";
 import type { DiscoveredSession } from "../src/discovery.js";
 import type { LlmClient } from "../src/summarizer.js";
@@ -76,6 +76,47 @@ describe("summarizeSession update mode", () => {
 });
 
 describe("runBackfill", () => {
+  it("routes history sessions ephemerally: bodies collected, nothing written", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "backfill-hist-"));
+    try {
+      const result = await runBackfill([fakeSession("h1"), fakeSession("h2")], dir, {
+        llm: fakeLlm,
+        route: (s) => (s.sessionId === "h2" ? "history" : "summary"),
+      });
+      // h1 → committed summary; h2 → ephemeral digest only
+      expect(result.summarized).toBe(1);
+      expect(result.historyCount).toBe(1);
+      expect(result.history?.bodies).toHaveLength(1);
+      expect(result.history?.sha).toMatch(/^[0-9a-f]{16}$/);
+      expect(result.history?.costUsd).toBeGreaterThan(0);
+      expect(existsSync(join(dir, ".memory", "sessions", "1-test-session.md"))).toBe(true);
+      expect(existsSync(join(dir, ".memory", "sessions", "2-test-session.md"))).toBe(false);
+      // no shaped input for the ephemeral digest; the summary's own input exists
+      const inputs = existsSync(join(dir, ".memory", "inputs"))
+        ? readdirSync(join(dir, ".memory", "inputs"))
+        : [];
+      expect(inputs).toEqual(["1-test-session.md"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("a history-routed session that already has a summary is skipped, not re-digested", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "backfill-hist2-"));
+    try {
+      mkdirSync(join(dir, ".memory", "sessions"), { recursive: true });
+      writeFileSync(
+        join(dir, ".memory", "sessions", "1-old.md"),
+        "---\nsession: h1\nname: old\nindex: 1\nsession_cost_usd: 0.1\n---\n\nold body\n",
+      );
+      const result = await runBackfill([fakeSession("h1")], dir, { llm: fakeLlm, route: () => "history" });
+      expect(result.historyCount).toBe(0);
+      expect(result.history).toBeUndefined();
+      expect(result.skippedExisting).toBe(1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
   it("summarizes sessions, skips existing, allocates chronological indices", async () => {
     const sessions = [fakeSession("a"), fakeSession("b"), fakeSession("c")];
     const res = await runBackfill(sessions, cwd, { llm: fakeLlm, concurrency: 3 });
