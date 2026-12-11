@@ -235,7 +235,7 @@ describe("runHook", () => {
     const files = sh(["diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD"], r).split("\n").map((p) => p.replace(/"/g, ""));
     expect(files.sort()).toEqual(res.committed.map((p) => relative(r, join(r, p))).sort());
     expect(sh(["status", "--porcelain"], r)).toBe("");
-    expect(existsSync(join(r, ".memory", "inputs"))).toBe(true); // gitignored local artifact
+    expect(existsSync(join(r, ".memory", "inputs"))).toBe(false); // inputs are debug-mode only
     expect(readFileSync(join(r, ".gitignore"), "utf-8")).toContain(".memory/inputs/");
 
     // summary carries the transcript fingerprint; rerun on the same transcripts → up to date, no commit

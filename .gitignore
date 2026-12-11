@@ -15,7 +15,6 @@ dist/
 # memory-for-agents:begin (local artifacts — never commit)
 .memory/inputs/
 .memory/debug/
-.memory/triage/manifest.md
 .githooks/post-commit
 # memory-for-agents:end
 

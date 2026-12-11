@@ -9,7 +9,7 @@ import { openRouterClient, type LlmClient } from "./summarizer.js";
 import { resolveApiKey, storeKey, keyFilePath, readHidden } from "./keys.js";
 import { discoverSessions } from "./discovery.js";
 import { runTriage, loadDecisions, loadDecisionRows, mergeDecisions, renderDecisionRows, ensureInstallMarker, readInstallMarker } from "./triage.js";
-import { runBackfill, type BackfillRoute } from "./backfill.js";
+import { runBackfill, type BackfillRoute, type HistoryBake } from "./backfill.js";
 import type { DiscoveredSession } from "./discovery.js";
 import { runHook, installHook, type HookResult } from "./hook.js";
 import { runInit, uninstallRepos, readRegistry, toolHomeDir } from "./init.js";
@@ -121,15 +121,19 @@ function reportHook(r: HookResult) {
 }
 
 /** one chained repo-memory update after summaries are written; non-fatal.
- *  `history` carries the ephemeral historical digests from a backfill run. */
+ *  `history` carries the per-session historical entries from a backfill run. */
 async function chainRepoMemory(
   cwd: string,
   llm: LlmClient,
   agents: string[],
-  history?: { bodies: string[]; sha: string; cost: number },
+  history?: HistoryBake,
 ) {
   try {
-    const repoResult = await updateRepoMemory({ cwd, llm, history });
+    const repoResult = await updateRepoMemory({
+      cwd,
+      llm,
+      history: history ? { entries: history.entries } : undefined,
+    });
     if (repoResult) {
       console.log(
         `repo memory updated (sessions: ${repoResult.included.map((s) => s.index).join(", ")}` +
@@ -337,7 +341,7 @@ async function main() {
       },
     });
     console.log(
-      `summarized: ${result.summarized}  baked into repo memory: ${result.historyCount}  already had summaries: ${result.skippedExisting}  failed: ${result.failed}  backfill LLM cost: $${result.llmCostUsd.toFixed(4)}`,
+      `summarized: ${result.summarized}  baked into repo memory: ${result.historyCount}  unchanged since last bake: ${result.historyUnchanged}  already had summaries: ${result.skippedExisting}  failed: ${result.failed}  backfill LLM cost: $${result.llmCostUsd.toFixed(4)}`,
     );
     if (result.history)
       console.log(
@@ -354,14 +358,7 @@ async function main() {
         );
     }
 
-    await chainRepoMemory(
-      repoPath,
-      llm,
-      args.agents,
-      result.history
-        ? { bodies: result.history.bodies, sha: result.history.sha, cost: result.history.costUsd }
-        : undefined,
-    );
+    await chainRepoMemory(repoPath, llm, args.agents, result.history);
     return;
   }
 

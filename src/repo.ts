@@ -1,6 +1,6 @@
-import { readdirSync, readFileSync, existsSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, existsSync, writeFileSync, mkdirSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { join } from "node:path";
+import { join, dirname } from "node:path";
 import type { LlmClient } from "./summarizer.js";
 import { DEFAULT_SYSTEM_INSTRUCTION } from "./summarizer.js";
 import { sessionsDir } from "./writer.js";
@@ -35,11 +35,8 @@ export interface RepoMemory {
   sessions: Map<number, SessionRef>;
   /** sum of the incorporated sessions' session_cost_usd */
   costUsd: number;
-  /** historical sessions baked ephemerally (no summary files exist) */
-  historyCount?: number;
-  historyCost?: number;
-  /** fingerprint of the historical session set at bake time */
-  historySha?: string;
+  /** historical sessions baked ephemerally (no summary files exist), per session */
+  history: Map<string, SessionRef>;
 }
 
 export function repoMemoryPath(cwd: string): string {
@@ -56,7 +53,8 @@ export function readRepoMemory(cwd: string): RepoMemory | null {
   if (!existsSync(path)) return null;
   const content = readFileSync(path, "utf-8");
   const m = content.match(/^---\n([\s\S]*?)\n---\n?([\s\S]*)$/);
-  if (!m) return { body: content.trim(), sessions: new Map(), costUsd: 0 };
+  if (!m)
+    return { body: content.trim(), sessions: new Map(), costUsd: 0, history: new Map() };
   const fm = m[1];
   const updatedLine = fm.match(/^updated: (.+)$/m)?.[1];
   const sessionsLine = fm.match(/^sessions: (.+)$/m)?.[1];
@@ -72,16 +70,22 @@ export function readRepoMemory(cwd: string): RepoMemory | null {
         });
     }
   }
-  const historyLine = fm.match(/^history: (\d+):(\d+(?:\.\d+)?)$/m);
-  const historySha = fm.match(/^history_sha: ([0-9a-f]+)$/m)?.[1];
+  // history ledger: "<agent:sessionId>:<sha>:<cost>" — key contains colons,
+  // so peel sha+cost off the right
+  const history = new Map<string, SessionRef>();
+  const historyLine = fm.match(/^history_sessions: (.+)$/m)?.[1];
+  if (historyLine) {
+    for (const entry of historyLine.split(",")) {
+      const e = entry.match(/^\s*(.+):([0-9a-f]+):(\d+(?:\.\d+)?)\s*$/);
+      if (e) history.set(e[1].trim(), { hash: e[2], cost: Number(e[3]) });
+    }
+  }
   return {
     body: m[2].trim(),
     updated: updatedLine,
     sessions,
     costUsd: costLine ? Number(costLine) || 0 : 0,
-    historyCount: historyLine ? Number(historyLine[1]) : undefined,
-    historyCost: historyLine ? Number(historyLine[2]) : undefined,
-    historySha,
+    history,
   };
 }
 
@@ -108,13 +112,22 @@ export function collectSessionBodies(cwd: string): SessionBody[] {
       continue;
     }
     const fm = content.match(/^---\n([\s\S]*?)\n---/)?.[1] ?? "";
-    // session_cost_usd, falling back to the pre-rename cost_usd field
-    const cost =
-      Number(fm.match(/^session_cost_usd: (.+)$/m)?.[1] ?? fm.match(/^cost_usd: (.+)$/m)?.[1] ?? 0) || 0;
+    const cost = Number(fm.match(/^session_cost_usd: (.+)$/m)?.[1] ?? 0) || 0;
     const body = content.replace(/^---\n[\s\S]*?\n---\n?/, "").trim();
     if (body) out.push({ index: Number(m[1]), hash: hashSession(content), cost, body });
   }
   return out;
+}
+
+export interface HistoryEntry {
+  /** "agent:sessionId" — same opaque key as decisions.tsv */
+  key: string;
+  /** source transcript fingerprint */
+  sha: string;
+  /** cost of the digest call */
+  cost: number;
+  /** digest text — present only for newly/changed entries (LLM output) */
+  body?: string;
 }
 
 export interface RepoPromptInput {
@@ -124,8 +137,10 @@ export interface RepoPromptInput {
   sessions: string[];
   /** indices of sessions removed from memory — their content must be dropped */
   dropped?: number[];
-  /** digests of historical (pre-install) sessions, baked ephemerally */
+  /** digests of changed/new historical sessions */
   history?: string[];
+  /** historical sessions removed from the bake set — their content must be dropped */
+  historyDropped?: string[];
 }
 
 export function buildRepoPrompt(input: RepoPromptInput): { system: string; user: string } {
@@ -140,6 +155,9 @@ export function buildRepoPrompt(input: RepoPromptInput): { system: string; user:
         : null,
       input.history?.length
         ? "Historical session digests follow at the end. They cover work done before the memory tool was installed; their summaries are generated transiently and are not stored as files. Incorporate their facts into the memory; where they conflict with historical details already present, prefer these digests."
+        : null,
+      input.historyDropped?.length
+        ? `Historical session${input.historyDropped.length > 1 ? "s" : ""} ${input.historyDropped.join(", ")} ${input.historyDropped.length > 1 ? "are" : "is"} no longer part of the memory — remove every statement that came from them, without mentioning the removal.`
         : null,
       "Be conservative — avoid adding unconfirmed assumptions.",
       "Never include private data in the memory: usernames, home directories, absolute paths, hostnames, email addresses, API keys, tokens, or other secrets. Refer to such things generically (e.g. \"the project dir\", \"the auth config\").",
@@ -160,7 +178,7 @@ export function renderRepoMemory(
     updated: string;
     sessions: [number, SessionRef][];
     sessions_cost_usd: number;
-    history?: { count: number; cost: number; sha: string };
+    history?: [string, SessionRef][];
   },
   body: string,
 ): string {
@@ -170,8 +188,12 @@ export function renderRepoMemory(
     `sessions: ${fm.sessions.map(([i, r]) => `${i}:${r.hash}:${r.cost ?? 0}`).join(", ")}`,
     `sessions_cost_usd: ${fm.sessions_cost_usd}`,
   ];
-  if (fm.history) {
-    lines.push(`history: ${fm.history.count}:${fm.history.cost}`, `history_sha: ${fm.history.sha}`);
+  if (fm.history && fm.history.length > 0) {
+    const cost = fm.history.reduce((acc, [, r]) => acc + (r.cost ?? 0), 0);
+    lines.push(
+      `history: ${fm.history.length}:${cost}`,
+      `history_sessions: ${fm.history.map(([k, r]) => `${k}:${r.hash}:${r.cost ?? 0}`).join(", ")}`,
+    );
   }
   lines.push("---", "", body, "");
   return lines.join("\n");
@@ -189,30 +211,23 @@ export interface RepoUpdateResult {
   response: string;
 }
 
-/** Fingerprint of the historical session set: per-session transcript
- *  fingerprints, sorted — detects when the bake must be redone. */
-export function historyFingerprint(entries: { sessionId: string; sha: string }[]): string {
-  const source = entries
-    .map((e) => `${e.sessionId}:${e.sha}`)
-    .sort()
-    .join("\n");
-  return createHash("sha256").update(source).digest("hex").slice(0, 16);
-}
+
 
 /**
  * Incorporate every changed session summary into the repo memory and write it
  * back. Returns null when nothing has changed since the last update.
  *
- * `history` carries ephemeral digests of historical (pre-install) sessions:
- * they are merged into the body once and never tracked per-session — no
- * summary files exist, so they are invisible to re-incorporation and drop
- * handling. A `history_sha` mismatch (transcripts changed, set changed) is
- * the only trigger for a full re-bake.
+ * `history` carries the full current set of historical (pre-install) session
+ * entries, tracked per session in the `history_sessions:` ledger — sessions
+ * whose transcript fingerprint is unchanged cost nothing on re-runs; only
+ * new/changed digests are re-baked, and entries that left the set are dropped
+ * from the body. No summary files exist for history, so this ledger is the
+ * only record of what the body absorbed.
  */
 export async function updateRepoMemory(opts: {
   cwd: string;
   llm: LlmClient;
-  history?: { bodies: string[]; sha: string; cost: number };
+  history?: { entries: HistoryEntry[] };
 }): Promise<RepoUpdateResult | null> {
   const existing = readRepoMemory(opts.cwd);
   const all = collectSessionBodies(opts.cwd);
@@ -224,20 +239,35 @@ export async function updateRepoMemory(opts: {
   });
   // dropped = recorded sessions whose summary file no longer exists (deleted,
   // e.g. pinned skip after a false-positive keep) — their content must leave
-  // the body and their ledger entry and cost must go. Historical sessions
-  // have no ledger entries, so ephemeral history is never dropped.
+  // the body and their ledger entry and cost must go.
   const dropped = [...(existing?.sessions.keys() ?? [])].filter(
     (i) => !all.some((s) => s.index === i),
   );
-  const historyChanged =
-    Boolean(opts.history?.bodies.length) && existing?.historySha !== opts.history?.sha;
-  if (changed.length === 0 && dropped.length === 0 && !historyChanged) return null;
+
+  // history ledger reconciliation — only when a full set was provided
+  const historyLedger = new Map(existing?.history ?? []);
+  let historyChangedBodies: string[] = [];
+  let historyDropped: string[] = [];
+  if (opts.history) {
+    const provided = new Set(opts.history.entries.map((e) => e.key));
+    historyDropped = [...historyLedger.keys()].filter((k) => !provided.has(k));
+    const changedEntries = opts.history.entries.filter((e) => {
+      const rec = historyLedger.get(e.key);
+      return e.body !== undefined && (!rec || rec.hash !== e.sha || rec.cost !== e.cost);
+    });
+    historyChangedBodies = changedEntries.map((e) => e.body!);
+    for (const e of changedEntries) historyLedger.set(e.key, { hash: e.sha, cost: e.cost });
+    for (const k of historyDropped) historyLedger.delete(k);
+  }
+  if (changed.length === 0 && dropped.length === 0 && historyChangedBodies.length === 0 && historyDropped.length === 0)
+    return null;
 
   const prompt = buildRepoPrompt({
     existingBody: existing?.body,
     sessions: changed.map((s) => s.body),
     dropped,
-    history: historyChanged ? opts.history!.bodies : undefined,
+    history: historyChangedBodies,
+    historyDropped,
   });
   const res = await opts.llm({ system: prompt.system, user: prompt.user });
 
@@ -247,32 +277,24 @@ export async function updateRepoMemory(opts: {
   for (const i of dropped) merged.delete(i);
   for (const s of changed) merged.set(s.index, { hash: s.hash, cost: s.cost });
   const ledgerSum = [...merged.values()].reduce((acc, r) => acc + (r.cost ?? 0), 0);
-  // history cost replaces the previous bake's contribution, never adds to it
-  const historySha = historyChanged ? opts.history!.sha : existing?.historySha;
-  const historyCost = historyChanged
-    ? opts.history!.cost
-    : (existing?.historyCost ?? 0);
-  const historyCount = historyChanged
-    ? opts.history!.bodies.length
-    : existing?.historyCount;
+  const historyCost = [...historyLedger.values()].reduce((acc, r) => acc + (r.cost ?? 0), 0);
   const md = renderRepoMemory(
     {
       updated: new Date().toISOString(),
       sessions: [...merged.entries()].sort((a, b) => a[0] - b[0]),
       sessions_cost_usd: Number((ledgerSum + historyCost).toFixed(2)),
       history:
-        historySha !== undefined && historyCount !== undefined
-          ? { count: historyCount, cost: historyCost, sha: historySha }
-          : undefined,
+        historyLedger.size > 0 ? [...historyLedger.entries()].sort((a, b) => a[0].localeCompare(b[0])) : undefined,
     },
     res.text,
   );
+  mkdirSync(dirname(repoMemoryPath(opts.cwd)), { recursive: true });
   writeFileSync(repoMemoryPath(opts.cwd), md);
 
   return {
     included: changed,
     dropped,
-    historyBaked: historyChanged,
+    historyBaked: historyChangedBodies.length > 0 || historyDropped.length > 0,
     prompt: prompt.user,
     response: res.text,
   };

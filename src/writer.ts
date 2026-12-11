@@ -23,6 +23,8 @@ export interface Frontmatter {
   session_cost_usd: number;
   /** fingerprint of the source transcript the summary was generated from */
   source_sha?: string;
+  /** how many transcript messages the summary covers — update runs shape only the tail */
+  source_messages?: number;
 }
 
 export function sessionsDir(cwd: string): string {
@@ -71,6 +73,8 @@ export interface ExistingSummary {
   name: string;
   /** fingerprint of the transcript the existing summary was generated from */
   sourceSha?: string;
+  /** messages covered by the existing summary (incremental tail updates) */
+  sourceMessages?: number;
   /** full file content (frontmatter + body) — update-mode context */
   content: string;
 }
@@ -99,6 +103,9 @@ export function findExistingSummary(cwd: string, sessionId: string): ExistingSum
         index: fm ? Number(fm[1]) : 0,
         name: fm ? fm[2] : file.replace(/\.md$/, ""),
         sourceSha: content.match(/^source_sha: (\w+)$/m)?.[1],
+        sourceMessages: content.match(/^source_messages: (\d+)$/m)?.[1]
+          ? Number(content.match(/^source_messages: (\d+)$/m)![1])
+          : undefined,
         content: content.trim(),
       };
     }
@@ -129,6 +136,7 @@ export function renderMarkdown(fm: Frontmatter, body: string): string {
     fm.model ? `model: ${fm.model}` : null,
     `session_cost_usd: ${fm.session_cost_usd}`,
     fm.source_sha ? `source_sha: ${fm.source_sha}` : null,
+    fm.source_messages !== undefined ? `source_messages: ${fm.source_messages}` : null,
     "---",
     "",
     body,
@@ -154,7 +162,6 @@ export function debugFileName(stepIndex: number, stepName: string): string {
 export const LOCAL_ARTIFACTS = [
   ".memory/inputs/", // shaped no-tools inputs (privacy liability)
   ".memory/debug/", // debug dumps
-  ".memory/triage/manifest.md", // triage review table (message snippets)
   ".githooks/post-commit", // generated hook script — embeds local machine paths
 ];
 
@@ -218,19 +225,27 @@ export interface SummaryArtifacts {
   summary: string;
   /** see Frontmatter.source_sha — defaults to the transcript's current fingerprint */
   sourceSha?: string;
+  /** see Frontmatter.source_messages — set on every fresh write */
+  sourceMessages?: number;
+  /** debug mode: also write the paired shaped-input file */
+  debug?: boolean;
 }
 
 export interface WrittenSummary {
   file: string;
-  inputFile: string;
+  /** set only in debug mode */
+  inputFile?: string;
   gitignore: "created" | "updated" | "unchanged";
 }
 
-/** Write summary + paired shaped input, ensuring the gitignore block. */
+/** Write summary (+ paired shaped input in debug mode), ensuring the gitignore block. */
 export function writeSummaryArtifacts(cwd: string, a: SummaryArtifacts): WrittenSummary {
-  const inputFile = inputPath(cwd, a.index, a.name);
-  mkdirSync(dirname(inputFile), { recursive: true });
-  writeFileSync(inputFile, a.input + "\n");
+  let inputFile: string | undefined;
+  if (a.debug) {
+    inputFile = inputPath(cwd, a.index, a.name);
+    mkdirSync(dirname(inputFile), { recursive: true });
+    writeFileSync(inputFile, a.input + "\n");
+  }
 
   const file = summaryPath(cwd, a.index, a.name);
   mkdirSync(dirname(file), { recursive: true });
@@ -246,6 +261,7 @@ export function writeSummaryArtifacts(cwd: string, a: SummaryArtifacts): Written
         model: a.model,
         session_cost_usd: a.sessionCostUsd,
         source_sha: a.sourceSha,
+        source_messages: a.sourceMessages,
       },
       a.summary,
     ),
