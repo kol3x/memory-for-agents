@@ -54,7 +54,8 @@ export function parsePiSession(jsonl: string): NormalizedTranscript {
   let sessionId = "";
   let cwd: string | undefined;
   let startedAt: string | undefined;
-  let model: string | undefined;
+  // every model used in the session, first-seen order (switches included)
+  const models: string[] = [];
   const messages: NormalizedMessage[] = [];
   const usageAcc = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 };
   let costAcc = 0;
@@ -83,8 +84,8 @@ export function parsePiSession(jsonl: string): NormalizedTranscript {
       startedAt = entry.timestamp;
       continue;
     }
-    if (entry.type === "model_change") {
-      model = entry.modelId;
+    if (entry.type === "model_change" && entry.modelId && !models.includes(entry.modelId)) {
+      models.push(entry.modelId);
     }
     if (entry.type === "message" && entry.message) {
       msgEntries.push({ id: entry.id, parentId: entry.parentId, message: entry.message });
@@ -125,7 +126,7 @@ export function parsePiSession(jsonl: string): NormalizedTranscript {
     costUsd: costAcc,
   };
 
-  return { sessionId, agent: "pi", cwd, startedAt, model, spend, messages };
+  return { sessionId, agent: "pi", cwd, startedAt, model: models.join(", ") || undefined, spend, messages };
 }
 
 /** Normalize one raw message; usage/cost always accumulated (real spend). */

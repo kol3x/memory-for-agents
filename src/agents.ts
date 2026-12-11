@@ -13,9 +13,9 @@ import { readRepoMemory } from "./repo.js";
  *   The block is the only part of AGENTS.md this tool ever writes; user
  *   content around it is preserved.
  * - Import shim (on demand): agents with a different entry file but native
- *   file-import syntax (Claude Code CLAUDE.md, Gemini CLI GEMINI.md) get a
- *   one-line shim that imports .memory/repo.md. Created only when explicitly
- *   requested (--agents ...), but kept fresh by auto-chain once they exist.
+ *   file-import syntax (Claude Code CLAUDE.md) get a one-line shim that
+ *   imports .memory/repo.md. Created only when explicitly requested
+ *   (--agents ...), but kept fresh by auto-chain once they exist.
  *
  * The generated artifacts are identified by marker comments. A shim file that
  * exists without our marker is user-owned and never touched. Every write is
@@ -44,16 +44,21 @@ export interface AgentShim {
 
 export const AGENT_SHIMS: AgentShim[] = [
   { id: "claude", file: "CLAUDE.md", kind: "import", line: "@.memory/repo.md" },
-  { id: "gemini", file: "GEMINI.md", kind: "import", line: "@.memory/repo.md" },
 ];
 
 const SHIM_MARKER = (id: string) =>
   `<!-- memory-for-agents:shim agent=${id} (generated — do not edit; delete to remove) -->`;
 
+/** Standing rule carried inside every managed block (first line, before the body). */
+export const BLOCK_RULE =
+  "Rule: commit code first, memory follows — the post-commit hook generates the memory commits.";
+
 /** Rendered managed block for the repo memory body. */
 export function renderBlock(body: string, updated: string): string {
   return [
     `${BLOCK_BEGIN} (generated from .memory/repo.md — do not edit; updated: ${updated}) -->`,
+    BLOCK_RULE,
+    "",
     body,
     BLOCK_END,
     "",

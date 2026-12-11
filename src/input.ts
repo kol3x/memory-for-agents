@@ -15,12 +15,20 @@ export interface ShapeOptions {
   toolOutputMaxChars?: number;
 }
 
+/**
+ * `from` shapes only the tail of the transcript (incremental update mode):
+ * an existing summary recorded how many messages it covered, so re-summarizing
+ * a still-live session feeds the model only what came after. Falls back to the
+ * full transcript when the offset is missing or out of range (rewound file).
+ */
 export function shapeInput(
   transcript: { messages: NormalizedMessage[] },
-  opts: ShapeOptions = {},
+  opts: ShapeOptions & { from?: number } = {},
 ): string {
   void opts; // truncation reserved for future, tool outputs never render
+  const from = opts.from !== undefined && opts.from > 0 && opts.from < transcript.messages.length ? opts.from : 0;
   const rendered = transcript.messages
+    .slice(from)
     .filter((m) => !m.branched)
     .map((m) => renderMessage(m))
     .filter((s): s is string => s !== null);
