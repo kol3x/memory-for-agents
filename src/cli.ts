@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdirSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { parsePiSession } from "./adapters/pi.js";
 import { runPipeline } from "./pipeline.js";
@@ -12,6 +12,7 @@ import { runTriage, loadDecisions, loadDecisionRows, mergeDecisions, renderDecis
 import { runBackfill, type BackfillRoute } from "./backfill.js";
 import type { DiscoveredSession } from "./discovery.js";
 import { runHook, installHook, type HookResult } from "./hook.js";
+import { runInit, uninstallRepos, readRegistry, toolHomeDir } from "./init.js";
 import { sessionName, slugify } from "./naming.js";
 import {
   debugDir,
@@ -33,6 +34,9 @@ import {
  *   npx tsx src/cli.ts --backfill <repo-path> [--all] [--concurrency N] [--limit N] [--decisions <file>]
  *   npx tsx src/cli.ts --hook [repo-path] [--dry-run]   (what the post-commit hook runs)
  *   npx tsx src/cli.ts --setup-hook                     (install the hook into this repo)
+ *   npx tsx src/cli.ts --init [repo-path]               (first-time setup: key, self-install, hook)
+ *   npx tsx src/cli.ts --uninstall [repo-path] [--purge] (remove the hook; --purge also wipes
+ *                                                        ~/.memory-for-agents incl. the key)
  *   npx tsx src/cli.ts --set-key [key]                  (store the key; bare `npm run key`
  *                                                       gives a hidden prompt — key never in
  *                                                       shell history; piped stdin also works)
@@ -59,6 +63,9 @@ function parseArgs(argv: string[]) {
   let all = false;
   let hook = false;
   let setupHook = false;
+  let init = false;
+  let uninstall = false;
+  let purge = false;
   let setKey: string | undefined;
   let agents: string[] = [];
   for (let i = 0; i < argv.length; i++) {
@@ -76,11 +83,14 @@ function parseArgs(argv: string[]) {
     else if (a === "--all") all = true;
     else if (a === "--hook") hook = true;
     else if (a === "--setup-hook") setupHook = true;
+    else if (a === "--init") init = true;
+    else if (a === "--uninstall") uninstall = true;
+    else if (a === "--purge") purge = true;
     else if (a === "--set-key") setKey = argv[++i] ?? "";
     else if (a === "--agents") agents = (argv[++i] ?? "").split(",").map((s) => s.trim()).filter(Boolean);
     else positional.push(a);
   }
-  return { positional, debug, existing, repo, syncAgentsFlag, triage, backfill, dryRun, concurrency, limit, decisions, all, hook, setupHook, setKey, agents };
+  return { positional, debug, existing, repo, syncAgentsFlag, triage, backfill, dryRun, concurrency, limit, decisions, all, hook, setupHook, init, uninstall, purge, setKey, agents };
 }
 
 function reportGitignore(state: "created" | "updated" | "unchanged") {
@@ -150,6 +160,37 @@ async function main() {
     }
     storeKey(value);
     console.log(`key stored at ${keyFilePath()} (0600, outside every repo)`);
+    return;
+  }
+
+  // --init: seamless first-time setup in a repo — LLM-free (key prompt aside)
+  if (args.init) {
+    const repoPath = args.positional[0] ?? process.cwd();
+    try {
+      await runInit({ repoPath });
+    } catch (err) {
+      console.error(err instanceof Error ? err.message : err);
+      process.exit(1);
+    }
+    return;
+  }
+
+  // --uninstall [--purge]: remove the hook from registry repos — LLM-free
+  if (args.uninstall || args.purge) {
+    const extra = args.positional[0];
+    const repoPaths = extra ? [extra, ...readRegistry()] : readRegistry();
+    if (repoPaths.length === 0) {
+      console.log("no installed repos in the registry — nothing to uninstall");
+    } else {
+      const result = uninstallRepos(repoPaths);
+      for (const r of result.unhooked) console.log(`hooksPath removed: ${r}`);
+      for (const r of result.scriptsRemoved) console.log(`hook script removed: ${r}`);
+      for (const r of result.pruned) console.log(`pruned (repo gone): ${r}`);
+    }
+    if (args.purge) {
+      rmSync(toolHomeDir(), { recursive: true, force: true });
+      console.log(`purged ${toolHomeDir()} (tool, registry, key)`);
+    }
     return;
   }
 
@@ -347,7 +388,7 @@ async function main() {
 
   if (!sessionPath) {
     console.error(
-      "usage: npx tsx src/cli.ts <session.jsonl> [--debug] [--existing <file>] | --repo | --sync-agents [--agents claude,gemini]",
+      "usage: npx tsx src/cli.ts <session.jsonl> [--debug] [--existing <file>] | --init [repo] | --repo | --sync-agents [--agents claude,gemini] | --triage <repo> | --backfill <repo> | --uninstall",
     );
     process.exit(1);
   }
