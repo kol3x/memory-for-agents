@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync, rmSync, statSync } from "node:fs";
 import { runHook, installHook, commitMemory, blockOnlyChange, HOOK_SENTINEL, decisionsPath } from "../src/hook.js";
-import { renderHookScript, toolDir, devTarget, installedTarget } from "../src/hook.js";
+import { renderHookScript } from "../src/hook.js";
 import { parseDecisions, renderDecisionRows } from "../src/triage.js";
 import { renderBlock } from "../src/agents.js";
 import type { DiscoveredSession } from "../src/discovery.js";
@@ -112,10 +112,10 @@ describe("installHook", () => {
     expect(first.hooksPath).toBe("set");
     expect(first.installMarker).toBe("created");
     // install moment recorded — sessions ending before it default to skip
-    expect(readFileSync(join(r, ".memory", "triage", "installed"), "utf-8")).toMatch(/^\d{4}-/);
+    expect(readFileSync(decisionsPath(r), "utf-8")).toContain("# installed: ");
     const file = join(r, ".githooks", "post-commit");
     expect(statSync(file).mode & 0o111).toBeTruthy();
-    expect(readFileSync(file, "utf-8")).toBe(renderHookScript(devTarget()));
+    expect(readFileSync(file, "utf-8")).toBe(renderHookScript());
     expect(readFileSync(file, "utf-8")).toContain(`${HOOK_SENTINEL}" ] && exit 0`);
     expect(sh(["config", "--get", "core.hooksPath"], r)).toBe(".githooks");
     // the script embeds local machine paths → gitignored, never committed
@@ -183,8 +183,8 @@ describe("runHook", () => {
       manual: false,
     });
     // repo-only keeps never get hook summaries — --backfill bakes them
-    // the marker itself is tool-owned and rides in the memory commit
-    expect(res.committed).toContain(join(".memory", "triage", "installed"));
+    // the decisions ledger (with its install-marker header) rides in the memory commit
+    expect(res.committed).toContain(join(".memory", "triage", "decisions.tsv"));
     expect(sh(["status", "--porcelain", "--", ".memory"], r)).toBe("");
 
     // rerun: marker exists, verdicts stable, nothing to do. The run-1 memory
@@ -223,8 +223,7 @@ describe("runHook", () => {
       join(".memory", "repo.md"),
       "AGENTS.md",
       ".gitignore", // the managed local-artifacts block, block-only → committed
-      join(".memory", "triage", "installed"), // first-touch marker rides along
-      join(".memory", "triage", "decisions.tsv"),
+      join(".memory", "triage", "decisions.tsv"), // first-touch marker + verdicts ride along
     ]);
     expect(res.withheld).toEqual([]);
 
@@ -236,7 +235,7 @@ describe("runHook", () => {
     expect(files.sort()).toEqual(res.committed.map((p) => relative(r, join(r, p))).sort());
     expect(sh(["status", "--porcelain"], r)).toBe("");
     expect(existsSync(join(r, ".memory", "inputs"))).toBe(false); // inputs are debug-mode only
-    expect(readFileSync(join(r, ".gitignore"), "utf-8")).toContain(".memory/inputs/");
+    expect(readFileSync(join(r, ".gitignore"), "utf-8")).toContain(".githooks/post-commit");
 
     // summary carries the transcript fingerprint; rerun on the same transcripts → up to date, no commit
     const md = readFileSync(join(r, ".memory", "sessions", "1-test-session.md"), "utf-8");
@@ -357,7 +356,7 @@ describe("runHook", () => {
     const res = await runHook(r, { sessions: [workSession("w")] });
     expect(res.stale).toHaveLength(1);
     expect(res.summarized).toEqual([]);
-    expect(res.notes.some((n) => /OPENROUTER_API_KEY/.test(n))).toBe(true);
+    expect(res.notes.some((n) => /no API key is stored/.test(n))).toBe(true);
     expect(existsSync(decisionsPath(r))).toBe(true);
     expect(sh(["rev-list", "--count", "HEAD"], r)).toBe("2");
   });
@@ -374,9 +373,9 @@ describe("runHook", () => {
     });
     // no sessions for this repo → a silent no-op; exactly one commit, no ledger
     expect(out).not.toMatch(/memory:/);
-    // setup wrote the install marker; with no sessions the hook itself does nothing
-    expect(existsSync(join(r, ".memory", "triage", "installed"))).toBe(true);
-    expect(existsSync(decisionsPath(r))).toBe(false);
+    // setup wrote the install-marker header; with no sessions the hook itself does nothing
+    expect(existsSync(join(r, ".memory", "triage", "installed"))).toBe(false);
+    expect(existsSync(decisionsPath(r))).toBe(true);
     expect(sh(["rev-list", "--count", "HEAD"], r)).toBe("2");
     expect(sh(["log", "-1", "--format=%s"], r)).toBe("user commit");
   }, 20_000);

@@ -5,10 +5,11 @@ Local-first memory layer for AI coding agents (pi, opencode). Session summaries 
 ## Install
 
 ```sh
-npx memory-for-agents init          # run once, inside any repo you want memory in
+npm i -g memory-for-agents   # stable, discoverable, removable via npm
+memory-for-agents init       # run once, inside any repo you want memory in
 ```
 
-What it does: checks Node, prompts for your OpenRouter key if none is stored, copies the tool to `~/.memory-for-agents/tool`, installs a `post-commit` hook in the current repo, and prints a dry-run triage preview.
+`init` checks Node, prompts for your OpenRouter key if none is stored, installs a `post-commit` hook in the current repo (pointing at the installed package), and prints a dry-run triage preview. Running it from an ephemeral `npx` cache works but is warned about — install globally so the hook's target path is stable.
 
 Requires Node `>=22.13` (LTS) or `>=23.4` (`node:sqlite`).
 
@@ -18,32 +19,41 @@ Requires Node `>=22.13` (LTS) or `>=23.4` (`node:sqlite`).
 |---|---|---|
 | `<repo>/.memory/sessions/` | one summary per session (frontmatter + body) | yes, by the hook |
 | `<repo>/.memory/repo.md` | distilled rollup of all summaries | yes, by the hook |
-| `<repo>/.memory/triage/decisions.tsv` | opaque per-session keep/skip verdicts | yes, by the hook |
-| `<repo>/.memory/triage/manifest.md` | triage review snippets | no (gitignored) |
-| `<repo>/.memory/inputs/` | shaped LLM inputs (transparency) | no (gitignored) |
+| `<repo>/.memory/triage/decisions.tsv` | per-session keep/skip verdicts + `# installed:` cutoff marker | yes, by the hook |
+| `<repo>/.memory/debug/` | debug dumps (`--debug` runs) | no (gitignored) |
+| `<repo>/.memory/inputs/` | shaped LLM inputs (`--debug` runs only) | no (gitignored) |
 | `<repo>/.githooks/post-commit` | generated hook script (local paths) | no (gitignored) |
+| `<repo>/AGENTS.md` | managed block mirroring repo.md | yes, by the hook |
 | `~/.memory-for-agents/openrouter.key` | stored key (0600) | never |
-| `~/.memory-for-agents/tool/` | installed copy of this tool | never |
+| `~/.memory-for-agents/model` | model override (plain text) | never |
 | `~/.memory-for-agents/repos.tsv` | repos init has hooked | never |
+
+`repo.md` is the single source of truth. Agents that read `AGENTS.md` get it inline in a managed block; Claude Code gets a one-line `CLAUDE.md` shim (`@.memory/repo.md`, created on request via `--agents claude`).
 
 ## Usage
 
 ```sh
-npx memory-for-agents init [repo-path]        # setup (idempotent — re-run to upgrade)
-npx memory-for-agents --triage <repo>         # deterministic keep/skip verdicts (LLM-free)
-npx memory-for-agents --backfill <repo> [--all] [--dry-run]   # summarize history
-npx memory-for-agents --sync-agents [--agents claude,gemini]  # sync repo.md into agent entry files
-npx memory-for-agents --uninstall [repo-path] [--purge]       # remove hooks; --purge wipes ~/.memory-for-agents
+memory-for-agents init [repo-path]              # setup (idempotent — re-run to upgrade)
+memory-for-agents --triage <repo> [--all]       # deterministic keep/skip verdicts (LLM-free)
+memory-for-agents --backfill <repo> [--all]     # summarize history; unchanged sessions skip free
+memory-for-agents --hook [repo]                 # what the post-commit hook runs — also the
+                                                #   manual idempotent catch-up
+memory-for-agents --repo                        # repo-memory update only
+memory-for-agents --sync-agents [--agents claude]
+memory-for-agents --uninstall [repo-path] [--purge]   # remove hooks; --purge wipes ~/.memory-for-agents
 ```
 
-## Key handling
+## Key & model handling
 
-Resolution order: `OPENROUTER_API_KEY` env → `~/.memory-for-agents/openrouter.key` (0600). Store manually with `npm run key` (hidden prompt; piped stdin works). Model via `OPENROUTER_MODEL` (default `z-ai/glm-5.3-flash`).
+No environment variables — the hook runs in shells where env vars can't be relied on.
 
+- Key: `~/.memory-for-agents/openrouter.key` (0600, outside every repo). Store with `memory-for-agents --set-key` (hidden prompt; piped stdin works).
+- Model: `~/.memory-for-agents/model` (optional plain text, e.g. `vendor/model-id`); default `z-ai/glm-5.3-flash`.
 
 ## Uninstall
 
 ```sh
-npx memory-for-agents --uninstall        # remove hooks from all installed repos
-npx memory-for-agents --uninstall --purge  # also delete ~/.memory-for-agents (tool + key + registry)
+npm rm -g memory-for-agents              # remove the tool
+memory-for-agents --uninstall            # remove hooks from all installed repos (do this first)
+memory-for-agents --uninstall --purge    # also delete ~/.memory-for-agents (key + registry)
 ```

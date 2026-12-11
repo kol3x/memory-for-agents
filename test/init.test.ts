@@ -6,13 +6,13 @@ import { existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync
 import {
   nodeMeetsMinimum,
   nodeVersionError,
-  copyTool,
   recordRepo,
   readRegistry,
   uninstallRepos,
   runInit,
 } from "../src/init.js";
-import { installHook, installedTarget } from "../src/hook.js";
+import { installHook } from "../src/hook.js";
+import { storeKey } from "../src/keys.js";
 
 const sh = (args: string[], cwd: string) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf-8" }).trim();
 
@@ -37,14 +37,6 @@ function makeRepo(): string {
   return dir;
 }
 
-function fakePackage(): string {
-  const dir = mkdtempSync(join(tmpdir(), "mfa-pkg-"));
-  mkdirSync(join(dir, "dist"), { recursive: true });
-  writeFileSync(join(dir, "dist", "cli.js"), "#!/usr/bin/env node\nconsole.log('cli')\n");
-  writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "memory-for-agents", version: "0.1.0" }));
-  return dir;
-}
-
 describe("nodeMeetsMinimum", () => {
   // node:sqlite unflagged from 22.13 (LTS backport) and 23.4
   const cases: Array<[string, boolean]> = [
@@ -65,27 +57,6 @@ describe("nodeMeetsMinimum", () => {
   });
 });
 
-describe("copyTool", () => {
-  it("copies dist + package.json into the tool dir, idempotently", () => {
-    const pkg = fakePackage();
-    const dest = join(mkdtempSync(join(tmpdir(), "mfa-dest-")), "tool");
-    const first = copyTool(pkg, dest);
-    expect(first.copied).toBe("created");
-    expect(readFileSync(join(dest, "dist", "cli.js"), "utf-8")).toContain("console.log");
-    expect(JSON.parse(readFileSync(join(dest, "package.json"), "utf-8")).name).toBe("memory-for-agents");
-    // a stale file from a previous dist is swept away; second run updates
-    writeFileSync(join(dest, "dist", "stale.js"), "old\n");
-    const second = copyTool(pkg, dest);
-    expect(second.copied).toBe("updated");
-    expect(existsSync(join(dest, "dist", "stale.js"))).toBe(false);
-  });
-
-  it("refuses to copy without a compiled dist", () => {
-    const pkg = mkdtempSync(join(tmpdir(), "mfa-src-"));
-    expect(() => copyTool(pkg, join(pkg, "dest"))).toThrow(/npm run build/);
-  });
-});
-
 describe("registry", () => {
   it("records repos once and reads them back", () => {
     const file = join(mkdtempSync(join(tmpdir(), "mfa-reg-")), "repos.tsv");
@@ -101,7 +72,7 @@ describe("uninstallRepos", () => {
     const repoA = makeRepo();
     const repoB = makeRepo();
     const file = join(mkdtempSync(join(tmpdir(), "mfa-reg-")), "repos.tsv");
-    installHook(repoA, installedTarget("/opt/tool"));
+    installHook(repoA);
     recordRepo(repoA, file);
     recordRepo(repoB, file); // never installed — dir gone case is covered by prune
     rmSync(repoB, { recursive: true, force: true });
@@ -133,55 +104,44 @@ describe("uninstallRepos", () => {
 });
 
 describe("runInit", () => {
-  it("runs every step LLM-free: self-install, hook, registry, preview", async () => {
+  it("runs every step LLM-free: key check, hook, registry, preview", async () => {
     const repo = makeRepo();
-    const pkg = fakePackage();
-    const toolDest = join(mkdtempSync(join(tmpdir(), "mfa-dest-")), "tool");
     const registryFile = join(mkdtempSync(join(tmpdir(), "mfa-reg-")), "repos.tsv");
     const keyPath = join(mkdtempSync(join(tmpdir(), "mfa-key-")), "openrouter.key");
+    storeKey("sk-test", keyPath);
     const logs: string[] = [];
 
     await runInit({
       repoPath: repo,
-      packageRootDir: pkg,
-      toolDest,
       registryFile,
       apiKeyPath: keyPath,
-      env: { OPENROUTER_API_KEY: "sk-test" },
       nodeVersion: process.versions.node,
       log: (m) => logs.push(m),
     });
 
-    // hook points at the installed dist, not the package root
+    // hook points at this running install's compiled dist
     const script = readFileSync(join(repo, ".githooks", "post-commit"), "utf-8");
-    expect(script).toContain(join(toolDest, "dist", "cli.js"));
+    expect(script).toContain(join("dist", "cli.js"));
     expect(script).not.toContain("tsx");
     expect(sh(["config", "--get", "core.hooksPath"], repo)).toBe(".githooks");
-    // install marker written (cutoff starts now)
-    expect(readFileSync(join(repo, ".memory", "triage", "installed"), "utf-8")).toMatch(/^\d{4}-/);
+    // install marker written into decisions.tsv (cutoff starts now)
+    expect(readFileSync(join(repo, ".memory", "triage", "decisions.tsv"), "utf-8")).toContain("# installed: ");
     // registry + logs
     expect(readRegistry(registryFile)).toEqual([repo]);
     expect(logs.join("\n")).toContain("key: found");
     expect(logs.join("\n")).toContain("triage preview:");
     expect(logs.join("\n")).toContain("done");
-    // no key file written (env key was present)
-    expect(existsSync(keyPath)).toBe(false);
   });
 
   it("stores a prompted key owner-only when none is set", async () => {
     const repo = makeRepo();
-    const pkg = fakePackage();
-    const toolDest = join(mkdtempSync(join(tmpdir(), "mfa-dest-")), "tool");
     const registryFile = join(mkdtempSync(join(tmpdir(), "mfa-reg-")), "repos.tsv");
     const keyPath = join(mkdtempSync(join(tmpdir(), "mfa-key-")), "openrouter.key");
 
     await runInit({
       repoPath: repo,
-      packageRootDir: pkg,
-      toolDest,
       registryFile,
       apiKeyPath: keyPath,
-      env: {},
       nodeVersion: process.versions.node,
       prompt: async () => "sk-prompted",
       log: () => {},
@@ -198,9 +158,8 @@ describe("runInit", () => {
     await expect(
       runInit({
         repoPath: repo,
-        packageRootDir: fakePackage(),
         registryFile,
-        env: { OPENROUTER_API_KEY: "sk-test" },
+        apiKeyPath: join(mkdtempSync(join(tmpdir(), "mfa-key-")), "openrouter.key"),
         nodeVersion: "22.5.0",
         log: () => {},
       }),

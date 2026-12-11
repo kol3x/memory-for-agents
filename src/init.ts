@@ -1,30 +1,31 @@
-import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { resolveApiKey, storeKey, keyFilePath, readHidden } from "./keys.js";
-import { installHook, installedTarget, HOOK_DIR, HOOK_FILE } from "./hook.js";
+import { installHook, HOOK_DIR, HOOK_FILE } from "./hook.js";
 import { discoverSessions } from "./discovery.js";
 import { readInstallMarker } from "./triage.js";
 import { runTriage } from "./triage.js";
 
 /**
- * `--init`: seamless first-time setup in a target repo.
+ * `--init`: first-time setup in a target repo.
  *
- *   npx memory-for-agents init [repo-path]
+ *   memory-for-agents init [repo-path]
  *
  * Steps (all LLM-free — nothing is summarized until the next real commit):
  *   1. node version check (node:sqlite needs 22.13+/23.4+)
- *   2. OpenRouter key: reuse stored/env, else hidden prompt → 0600 keyfile
- *   3. self-install: copy package.json + dist/ into ~/.memory-for-agents/tool
- *      (npx caches are ephemeral — the hook needs a stable path)
- *   4. install the post-commit hook pointing at the installed dist
- *   5. record the repo in the registry (for --uninstall)
- *   6. dry-run triage preview — what the next commit would pick up
+ *   2. OpenRouter key: reuse the stored keyfile, else hidden prompt → 0600 file
+ *   3. install the post-commit hook pointing at this running install's dist
+ *   4. record the repo in the registry (for --uninstall)
+ *   5. dry-run triage preview — what the next commit would pick up
  *
- * Re-running `init` is the upgrade path: the tool dir is refreshed, hook
- * paths are stable, so no per-repo re-setup. `--uninstall` reverses it.
+ * The hook targets the package the CLI runs from, so the primary install path
+ * is `npm i -g memory-for-agents` (stable, discoverable, removable). Running
+ * from an ephemeral `npx` cache works but is warned about. Re-running `init`
+ * is the upgrade path: it re-points hooks at the current install.
+ * `--uninstall` reverses it.
  */
 
 /** node:sqlite is unflagged from 22.13 (LTS backport) and 23.4; any 24+ is fine. */
@@ -43,19 +44,15 @@ export function toolHomeDir(): string {
   return join(homedir(), ".memory-for-agents");
 }
 
-/** Where the installed copy of the tool lives (hook points here). */
-export function toolInstallDir(): string {
-  return join(toolHomeDir(), "tool");
-}
-
 /** Registry of repos init has hooked (one `<path>\t<date>` per line). */
 export function registryPath(): string {
   return join(toolHomeDir(), "repos.tsv");
 }
 
-/** Absolute package root of the running tool (works from src/ and dist/). */
-export function packageRoot(): string {
-  return fileURLToPath(new URL("..", import.meta.url));
+/** True when the CLI runs from an ephemeral npx cache (not a stable install). */
+export function isEphemeralRuntime(): boolean {
+  const dir = fileURLToPath(new URL("..", import.meta.url));
+  return dir.includes("/_npx/") || dir.includes(`${sep}_npx${sep}`);
 }
 
 export function nodeVersionError(version = process.versions.node): Error {
@@ -63,19 +60,6 @@ export function nodeVersionError(version = process.versions.node): Error {
     `node ${NODE_MIN}+ required (found ${version}) — node:sqlite needs it. ` +
       `Install a current LTS via nvm/fnm and retry.`,
   );
-}
-
-export function copyTool(
-  from = packageRoot(),
-  dest = toolInstallDir(),
-): { dest: string; copied: "created" | "updated" } {
-  if (!existsSync(join(from, "dist", "cli.js")))
-    throw new Error(`no compiled dist at ${join(from, "dist")} — run \`npm run build\` first`);
-  const existed = existsSync(join(dest, "package.json"));
-  rmSync(join(dest, "dist"), { recursive: true, force: true });
-  cpSync(join(from, "dist"), join(dest, "dist"), { recursive: true });
-  cpSync(join(from, "package.json"), join(dest, "package.json"));
-  return { dest, copied: existed ? "updated" : "created" };
 }
 
 export function recordRepo(repoPath: string, file = registryPath(), now = new Date()): void {
@@ -157,12 +141,10 @@ export function uninstallRepos(
 
 export interface InitOptions {
   repoPath: string;
-  packageRootDir?: string;
-  toolDest?: string;
   registryFile?: string;
   apiKeyPath?: string;
   prompt?: (promptText?: string) => Promise<string>;
-  env?: NodeJS.ProcessEnv;
+  ephemeral?: boolean;
   nodeVersion?: string;
   log?: (msg: string) => void;
 }
@@ -170,37 +152,34 @@ export interface InitOptions {
 /** Run every init step; throws on the fatal ones (node version, no key). */
 export async function runInit(opts: InitOptions): Promise<void> {
   const log = opts.log ?? ((msg: string) => console.log(msg));
-  const env = opts.env ?? process.env;
 
   // 1. node version
   if (!nodeMeetsMinimum(opts.nodeVersion)) throw nodeVersionError(opts.nodeVersion);
   log(`node ${process.versions.node}: ok`);
 
-  // 2. key — env or stored keyfile wins; prompt only when neither exists
+  // 2. key — the stored keyfile; prompt only when none exists
   const keyPath = opts.apiKeyPath ?? keyFilePath();
-  if (!resolveApiKey(env, keyPath)) {
+  if (!resolveApiKey(keyPath)) {
     const key = await (opts.prompt ?? readHidden)("paste your OpenRouter key (hidden), Enter to store: ");
-    if (!key) throw new Error("no key given — get one at openrouter.ai and retry, or set OPENROUTER_API_KEY");
+    if (!key) throw new Error("no key given — get one at openrouter.ai and retry");
     storeKey(key, keyPath);
     log(`key stored at ${keyPath} (0600, outside every repo)`);
   } else {
     log("key: found");
   }
 
-  // 3. self-install (stable path — npx caches are ephemeral)
-  const copy = copyTool(opts.packageRootDir, opts.toolDest);
-  log(`tool ${copy.copied} at ${copy.dest}`);
-
-  // 4. hook into the target repo
-  const inst = installHook(opts.repoPath, installedTarget(copy.dest));
+  // 3. hook into the target repo — pointing at this running install
+  if ((opts.ephemeral ?? isEphemeralRuntime()))
+    log("warning: running from an ephemeral npx cache — for a stable hook path install globally: npm i -g memory-for-agents");
+  const inst = installHook(opts.repoPath);
   log(`.githooks/post-commit ${inst.hook}; core.hooksPath ${inst.hooksPath}`);
   if (inst.installMarker === "created")
     log("install marker written — sessions from before today stay off the repo memory (--all includes them)");
 
-  // 5. registry for --uninstall
+  // 4. registry for --uninstall
   recordRepo(opts.repoPath, opts.registryFile);
 
-  // 6. triage preview — read-only, nothing written
+  // 5. triage preview — read-only, nothing written
   try {
     const sessions = discoverSessions(opts.repoPath);
     const cutoff = readInstallMarker(opts.repoPath) ?? Date.now();
@@ -214,8 +193,9 @@ export async function runInit(opts: InitOptions): Promise<void> {
 
   log(
     "done — the next commit in this repo triggers memory automatically. useful commands:\n" +
-      "  npx memory-for-agents --triage <repo>          review what will be summarized\n" +
-      "  npx memory-for-agents --backfill <repo> [--all]  summarize history now\n" +
-      "  npx memory-for-agents --uninstall [repo]        remove the hook",
+      "  memory-for-agents --triage <repo>              review what will be summarized\n" +
+      "  memory-for-agents --backfill <repo> [--all]    summarize history now\n" +
+      "  memory-for-agents --hook                       manual catch-up (idempotent)\n" +
+      "  memory-for-agents --uninstall [repo]           remove the hook",
   );
 }

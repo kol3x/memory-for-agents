@@ -15,14 +15,7 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "build": "tsc -p tsconfig.build.json && chmod +x dist/cli.js",
-    "prepublishOnly": "npm run typecheck && npm test && npm run build",
-    "summarize": "tsx src/cli.ts",
-    "repo": "tsx src/cli.ts --repo",
-    "sync-agents": "tsx src/cli.ts --sync-agents",
-    "setup": "tsx src/cli.ts --setup-hook",
-    "memory": "tsx src/cli.ts --hook",
-    "init": "tsx src/cli.ts --init",
-    "key": "tsx src/cli.ts --set-key"
+    "prepublishOnly": "npm run typecheck && npm test && npm run build"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",

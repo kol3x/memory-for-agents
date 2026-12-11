@@ -120,7 +120,7 @@ describe("gitHistory", () => {
   });
 });
 
-describe("install marker", () => {
+describe("install marker (decisions.tsv header)", () => {
   it("is created on first touch with the given time and never re-dated", () => {
     const dir = mkdtempSync(join(tmpdir(), "triage-marker-"));
     try {
@@ -128,16 +128,43 @@ describe("install marker", () => {
       const ts = Date.parse("2026-06-01T00:00:00Z");
       expect(ensureInstallMarker(dir, ts)).toEqual({ ts, created: true });
       expect(readInstallMarker(dir)).toBe(ts);
-      expect(readFileSync(installMarkerPath(dir), "utf-8")).toBe("2026-06-01T00:00:00.000Z\n");
+      const file = readFileSync(join(dir, ".memory", "triage", "decisions.tsv"), "utf-8");
+      expect(file).toContain("# installed: 2026-06-01T00:00:00.000Z");
       // idempotent: a later call reads, never rewrites
       expect(ensureInstallMarker(dir, ts + 1000)).toEqual({ ts, created: false });
-      expect(readFileSync(installMarkerPath(dir), "utf-8")).toBe("2026-06-01T00:00:00.000Z\n");
+      expect(readFileSync(join(dir, ".memory", "triage", "decisions.tsv"), "utf-8")).toBe(file);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
   });
 
-  it("treats missing or unparsable content as absent", () => {
+  it("preserves existing decision rows when adding the marker line", () => {
+    const dir = mkdtempSync(join(tmpdir(), "triage-marker-"));
+    try {
+      mkdirSync(join(dir, ".memory", "triage"), { recursive: true });
+      writeFileSync(join(dir, ".memory", "triage", "decisions.tsv"), "pi:abc\tkeep\tcommits in window\n");
+      const ts = Date.parse("2026-07-01T00:00:00Z");
+      expect(ensureInstallMarker(dir, ts)).toEqual({ ts, created: true });
+      const file = readFileSync(join(dir, ".memory", "triage", "decisions.tsv"), "utf-8");
+      expect(file).toContain("pi:abc\tkeep\tcommits in window");
+      expect(file).toContain("# installed: 2026-07-01T00:00:00.000Z");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("reads the legacy installed-file marker for cutoff continuity", () => {
+    const dir = mkdtempSync(join(tmpdir(), "triage-marker-"));
+    try {
+      mkdirSync(join(dir, ".memory", "triage"), { recursive: true });
+      writeFileSync(installMarkerPath(dir), "2026-05-01T00:00:00.000Z\n");
+      expect(readInstallMarker(dir)).toBe(Date.parse("2026-05-01T00:00:00.000Z"));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("treats unparsable legacy content as absent", () => {
     const dir = mkdtempSync(join(tmpdir(), "triage-marker-"));
     try {
       mkdirSync(join(dir, ".memory", "triage"), { recursive: true });

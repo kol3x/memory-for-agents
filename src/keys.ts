@@ -4,17 +4,19 @@ import { join, dirname } from "node:path";
 import { stdin as ttyIn, stdout as ttyOut } from "node:process";
 
 /**
- * API-key access for the memory tool, independent of any committing shell.
+ * API-key and model config for the memory tool, independent of any committing
+ * shell.
  *
- * The hook runs in whatever shell made the commit — often one that never had
- * `OPENROUTER_API_KEY`. Instead of requiring it everywhere (or, worse, in a
- * repo), the tool keeps its key in the user's home, owner-only:
+ * The hook runs in whatever shell made the commit — often one that never has
+ * environment variables set. Instead of requiring them everywhere (or, worse,
+ * in a repo), the tool keeps its secrets and settings in the user's home:
  *
  *   ~/.memory-for-agents/openrouter.key   (0600, dir 0700)
+ *   ~/.memory-for-agents/model            plain text, optional
  *
- * The file lives outside every repo, so it can never be committed, and its
- * permissions restrict it to the user. Resolution order: explicit env var
- * wins (CI, ad-hoc overrides), then the stored keyfile.
+ * Files live outside every repo, so they can never be committed, and their
+ * permissions restrict them to the user. No env fallback: the hook's shell is
+ * exactly the place env vars can't be relied on.
  */
 
 /** Home-relative directory the tool owns. Never inside a repo. */
@@ -24,6 +26,24 @@ export const KEY_DIR = ".memory-for-agents";
 export function keyFilePath(name = "openrouter.key"): string {
   return join(homedir(), KEY_DIR, name);
 }
+
+/** Model config file (plain text model id, optional). */
+export function modelFilePath(): string {
+  return join(homedir(), KEY_DIR, "model");
+}
+
+/** The configured model, or the built-in default when unset. */
+export function readStoredModel(path = modelFilePath()): string {
+  try {
+    const value = readFileSync(path, "utf-8").trim();
+    return value || DEFAULT_MODEL;
+  } catch {
+    return DEFAULT_MODEL;
+  }
+}
+
+/** The default OpenRouter model. */
+export const DEFAULT_MODEL = "z-ai/glm-5.3-flash";
 
 /** The stored key, or undefined when absent/empty. */
 export function readStoredKey(path = keyFilePath()): string | undefined {
@@ -92,12 +112,9 @@ export function readHidden(prompt = "paste key (hidden), Enter to store: "): Pro
 }
 
 /**
- * Key resolution for every LLM-backed mode: the committing shell's env
- * (explicit) first, then the tool's own stored keyfile.
+ * Key resolution for every LLM-backed mode: the tool's own stored keyfile,
+ * nothing else — the hook's shell is exactly where env vars can't be relied on.
  */
-export function resolveApiKey(
-  env: NodeJS.ProcessEnv = process.env,
-  path = keyFilePath(),
-): string | undefined {
-  return env.OPENROUTER_API_KEY?.trim() || readStoredKey(path);
+export function resolveApiKey(path = keyFilePath()): string | undefined {
+  return readStoredKey(path);
 }
