@@ -337,6 +337,101 @@ describe("runHook", () => {
     });
   });
 
+  it("retracts the summary of a session pinned to manual skip and drops it from repo memory", async () => {
+    const r = repo();
+    sh(["commit", "-q", "--allow-empty", "-m", "code"], r);
+    // session w gets summarized first (machine keep)
+    const s = workSession("w");
+    await runHook(r, { sessions: [s], llm: fakeLlm });
+    const summary = join(r, ".memory", "sessions", "1-test-session.md");
+    expect(existsSync(summary)).toBe(true);
+    expect(readFileSync(join(r, ".memory", "repo.md"), "utf-8")).toContain("sessions:");
+
+    // user pins the session to skip → the summary is deleted and the drop
+    // reaches repo.md (ledger row + cost) in the same hook run
+    mkdirSync(join(r, ".memory", "triage"), { recursive: true });
+    writeFileSync(
+      decisionsPath(r),
+      renderDecisionRows([{ key: "pi:w", verdict: "skip", reason: "false positive", manual: true }]),
+    );
+    const res = await runHook(r, { sessions: [s], llm: fakeLlm });
+    expect(res.retracted).toEqual([{ index: 1, name: "test-session" }]);
+    expect(existsSync(summary)).toBe(false);
+    expect(res.commitSha).toBeDefined();
+    const files = sh(["diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD"], r);
+    expect(files).toContain(".memory/sessions/1-test-session.md"); // staged as deletion
+    expect(files).toContain(".memory/repo.md");
+    expect(sh(["log", "-1", "--format=%s"], r)).toMatch(/session 1 retracted/);
+    expect(readFileSync(join(r, ".memory", "repo.md"), "utf-8")).not.toContain("1-test-session");
+    expect(sh(["status", "--porcelain", "--", ".memory"], r)).toBe("");
+
+    // idempotent: rerun is a no-op (nothing to retract, nothing recreated)
+    const again = await runHook(r, { sessions: [s], llm: fakeLlm });
+    expect(again.retracted).toEqual([]);
+    expect(again.summarized).toEqual([]);
+    expect(again.commitSha).toBeUndefined();
+    expect(existsSync(summary)).toBe(false);
+  });
+
+  it("a run killed after the retraction still gets its repo drop on the next run", async () => {
+    const r = repo();
+    sh(["commit", "-q", "--allow-empty", "-m", "code"], r);
+    const s = workSession("w");
+    await runHook(r, { sessions: [s], llm: fakeLlm });
+    // killed-run state: summary deleted and the deletion committed, but the
+    // repo update never ran — repo.md's ledger still lists the session
+    const summary = join(r, ".memory", "sessions", "1-test-session.md");
+    rmSync(summary);
+    sh(["add", ".memory/sessions/1-test-session.md"], r);
+    sh(["commit", "-q", "-m", "Memory: interrupted"], r);
+    mkdirSync(join(r, ".memory", "triage"), { recursive: true });
+    writeFileSync(
+      decisionsPath(r),
+      renderDecisionRows([{ key: "pi:w", verdict: "skip", reason: "false positive", manual: true }]),
+    );
+    expect(readFileSync(join(r, ".memory", "repo.md"), "utf-8")).toMatch(/^sessions: .*/m);
+
+    const res = await runHook(r, { sessions: [s], llm: fakeLlm });
+    expect(res.summarized).toEqual([]);
+    expect(res.commitSha).toBeDefined(); // the drop alone justifies a commit
+    const md = readFileSync(join(r, ".memory", "repo.md"), "utf-8");
+    expect(md).not.toMatch(/^sessions: .*\b1:/m); // ledger row gone
+    expect(sh(["status", "--porcelain", "--", ".memory"], r)).toBe("");
+  });
+
+  it("dry run reports a would-be retraction and deletes nothing", async () => {
+    const r = repo();
+    sh(["commit", "-q", "--allow-empty", "-m", "code"], r);
+    const s = workSession("w");
+    await runHook(r, { sessions: [s], llm: fakeLlm });
+    const summary = join(r, ".memory", "sessions", "1-test-session.md");
+    mkdirSync(join(r, ".memory", "triage"), { recursive: true });
+    writeFileSync(
+      decisionsPath(r),
+      renderDecisionRows([{ key: "pi:w", verdict: "skip", reason: "false positive", manual: true }]),
+    );
+    const res = await runHook(r, { sessions: [s], llm: fakeLlm, dryRun: true });
+    expect(res.notes.some((n) => /would retract summary 1-test-session/.test(n))).toBe(true);
+    expect(res.retracted).toEqual([]);
+    expect(existsSync(summary)).toBe(true);
+  });
+
+  it("a machine (unpinned) skip never retracts an existing summary", async () => {
+    const r = repo();
+    sh(["commit", "-q", "--allow-empty", "-m", "code"], r);
+    const s = workSession("w");
+    await runHook(r, { sessions: [s], llm: fakeLlm });
+    const summary = join(r, ".memory", "sessions", "1-test-session.md");
+    // strip the pin: same skip verdict, but machine-derived
+    writeFileSync(
+      decisionsPath(r),
+      renderDecisionRows([{ key: "pi:w", verdict: "skip", reason: "no file changes", manual: false }]),
+    );
+    const res = await runHook(r, { sessions: [s], llm: fakeLlm });
+    expect(res.retracted).toEqual([]);
+    expect(existsSync(summary)).toBe(true);
+  });
+
   it("sweeps tool-owned files left dirty by an interrupted earlier run", async () => {
     const r = repo();
     sh(["commit", "-q", "--allow-empty", "-m", "code"], r);

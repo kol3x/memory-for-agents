@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync, chmodSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync, chmodSync, unlinkSync } from "node:fs";
 import { join, relative, isAbsolute } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { LlmClient } from "./summarizer.js";
@@ -14,11 +14,12 @@ import {
   type DecisionRow,
 } from "./triage.js";
 import { summarizeSession } from "./backfill.js";
-import { updateRepoMemory, repoMemoryPath } from "./repo.js";
+import { updateRepoMemory, repoMemoryPath, readRepoMemory } from "./repo.js";
 import { syncAgents, stripBlock, AGENT_SHIMS, type SyncAgentsResult } from "./agents.js";
 import {
   ensureGitignore,
   findExistingSummary,
+  sessionsDir,
   sourceFingerprint,
   stripGitignoreBlock,
 } from "./writer.js";
@@ -32,6 +33,8 @@ import {
  *   re-triage this repo's sessions   (no LLM; verdicts may flip as edits land;
  *                                     sessions predating the install marker skip)
  *   summarize keep ∧ stale sessions  (stale = summary fingerprint ≠ transcript)
+ *   retract manual skips             (pinned manual skip + existing summary → delete;
+ *                                     the repo update drops its content and cost)
  *   repo memory + agent entry points (chained, as in every other mode)
  *   commit what the tool wrote       (and only that)
  *
@@ -75,6 +78,8 @@ export interface HookResult {
   /** keep verdicts whose summary is missing or out of date */
   stale: DiscoveredSession[];
   summarized: { index: number; name: string }[];
+  /** existing summaries deleted because their session is now a pinned manual skip */
+  retracted: { index: number; name: string }[];
   failed: { session: string; error: string }[];
   /** tool-owned files written this run and committed, repo-relative */
   committed: string[];
@@ -87,6 +92,23 @@ export interface HookResult {
 // ---------------------------------------------------------------------------
 // git helpers
 // ---------------------------------------------------------------------------
+
+/**
+ * True when repo.md's ledger lists session indexes whose summary file is
+ * gone — a pending drop (a manual-skip retraction, or any run killed before
+ * the repo update). Detected from the ledger itself so a follow-up run
+ * catches up even when this run's own retraction list is empty.
+ */
+function hasPendingDrop(repoPath: string): boolean {
+  const mem = readRepoMemory(repoPath);
+  if (!mem || mem.sessions.size === 0) return false;
+  const dir = sessionsDir(repoPath);
+  const files = existsSync(dir) ? readdirSync(dir) : [];
+  for (const index of mem.sessions.keys()) {
+    if (!files.some((f) => f.startsWith(`${index}-`) && f.endsWith(".md"))) return true;
+  }
+  return false;
+}
 
 /** vars that would point the hook's own commit at git's temporary index */
 const GIT_PLUMBING =
@@ -289,6 +311,7 @@ export async function runHook(repoPath: string, opts: HookOptions = {}): Promise
     rows: [],
     stale: [],
     summarized: [],
+    retracted: [],
     failed: [],
     committed: [],
     withheld: [],
@@ -341,6 +364,33 @@ export async function runHook(repoPath: string, opts: HookOptions = {}): Promise
     return existing?.sourceSha !== sourceFingerprint(s.load());
   });
 
+  // 2.5. manual retractions — a pinned manual skip on a session that already
+  // has a summary means the user judged it not worth keeping: delete the
+  // summary so the next repo update drops its content, ledger row and cost
+  // (drop handling keys on the file being gone). Machine skips never retract:
+  // verdicts recompute every run and may flip as evidence changes.
+  const rowByKey = new Map(result.rows.map((r) => [r.key, r]));
+  for (const s of sessions) {
+    const row = rowByKey.get(`${s.agent}:${s.sessionId}`);
+    if (!row || !row.manual || row.verdict !== "skip") continue;
+    const existing = findExistingSummary(repoPath, s.sessionId);
+    if (!existing) continue;
+    if (opts.dryRun) {
+      result.notes.push(
+        `dry run: would retract summary ${existing.index}-${existing.name}.md (pinned manual skip)`,
+      );
+      continue;
+    }
+    try {
+      unlinkSync(existing.path);
+      result.retracted.push({ index: existing.index, name: existing.name });
+    } catch (err) {
+      result.notes.push(
+        `retracting ${existing.path} failed: ${err instanceof Error ? err.message : err}`,
+      );
+    }
+  }
+
   // an empty ledger for a repo with no sessions is not a change; a new
   // install-marker header line is (even with unchanged rows)
   // render with the (possibly new) marker ts so a fresh header doesn't read
@@ -366,15 +416,29 @@ export async function runHook(repoPath: string, opts: HookOptions = {}): Promise
   }
   const RIDES_ALONG = "triage decisions updated — committed with the next memory update";
   const orphans = dirtyUnder(repoPath, ".memory/sessions", ".memory/repo.md");
-  if (result.stale.length === 0 && orphans.length === 0) {
+  const pendingDrop = hasPendingDrop(repoPath);
+  if (result.stale.length === 0 && orphans.length === 0 && !pendingDrop) {
     if (decisionsChanged) result.notes.push(RIDES_ALONG);
     return result;
   }
-  if (result.stale.length > 0 && !opts.llm) {
-    result.notes.push(
-      `${result.stale.length} session(s) need summaries but no API key is stored — run \`memory-for-agents --set-key\` and the next commit (or \`memory-for-agents --hook\`) catches up`,
-    );
+  if ((result.stale.length > 0 || pendingDrop) && !opts.llm) {
+    if (result.stale.length > 0)
+      result.notes.push(
+        `${result.stale.length} session(s) need summaries but no API key is stored — run \`memory-for-agents --set-key\` and the next commit (or \`memory-for-agents --hook\`) catches up`,
+      );
+    if (result.retracted.length > 0 || pendingDrop)
+      result.notes.push(
+        "retracted summary drop is pending; the repo memory update needs an API key",
+      );
     return result;
+  }
+
+  // retracted summaries ride into the commit as deletions; git add stages
+  // them. Untracked deletions (file never committed) stage as nothing — skip
+  // those so the pathspec doesn't fail the whole commit.
+  for (const r of result.retracted) {
+    const path = rel(join(sessionsDir(repoPath), `${r.index}-${r.name}.md`));
+    if (!result.committed.includes(path) && isDirty(repoPath, path)) result.committed.push(path);
   }
 
   // 4. summarize stale keep sessions (existing index/name reused)
@@ -393,7 +457,7 @@ export async function runHook(repoPath: string, opts: HookOptions = {}): Promise
 
   // 5. repo memory + agent entry points (non-fatal, as in every other mode)
   const candidates: string[] = [...result.committed];
-  if (result.summarized.length > 0) {
+  if (result.summarized.length > 0 || result.retracted.length > 0 || pendingDrop) {
     try {
       const repo = await updateRepoMemory({ cwd: repoPath, llm: opts.llm! });
       if (repo) candidates.push(rel(repoMemoryPath(repoPath)));
@@ -451,8 +515,17 @@ export async function runHook(repoPath: string, opts: HookOptions = {}): Promise
 }
 
 function describe(r: HookResult): string {
+  const parts: string[] = [];
   const n = r.summarized.length;
-  if (n === 0) return "repo memory and agent sync";
-  const ids = r.summarized.map((s) => s.index).join(", ");
-  return `session${n > 1 ? "s" : ""} ${ids} summar${n > 1 ? "ies" : "y"}, repo update, agent sync`;
+  if (n > 0)
+    parts.push(
+      `session${n > 1 ? "s" : ""} ${r.summarized.map((s) => s.index).join(", ")} summar${n > 1 ? "ies" : "y"}`,
+    );
+  const m = r.retracted.length;
+  if (m > 0)
+    parts.push(
+      `session${m > 1 ? "s" : ""} ${r.retracted.map((s) => s.index).join(", ")} retracted`,
+    );
+  if (parts.length === 0) return "repo memory and agent sync";
+  return `${parts.join(", ")}, repo update, agent sync`;
 }
