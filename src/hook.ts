@@ -200,17 +200,40 @@ function shQuote(s: string): string {
   return `'${s.replace(/'/g, `'\\''`)}'`;
 }
 
+/** What the generated hook execs. */
+export interface HookTarget {
+  node: string;
+  /** optional intermediate runner (tsx) — omitted when running the compiled dist */
+  runner?: string;
+  entry: string;
+}
+
+/** Dev mode: run the checkout's TypeScript through tsx (this repo's own hook). */
+export function devTarget(toolDirPath = toolDir()): HookTarget {
+  return {
+    node: process.execPath,
+    runner: join(toolDirPath, "node_modules", "tsx", "dist", "cli.mjs"),
+    entry: join(toolDirPath, "src", "cli.ts"),
+  };
+}
+
+/** Installed mode: the compiled dist in the user-level tool dir. */
+export function installedTarget(toolDirPath: string): HookTarget {
+  return { node: process.execPath, entry: join(toolDirPath, "dist", "cli.js") };
+}
+
 /** The hook script, with the tool's runtime baked in. */
-export function renderHookScript(node: string, toolDirPath: string): string {
-  const tsxCli = join(toolDirPath, "node_modules", "tsx", "dist", "cli.mjs");
-  const cli = join(toolDirPath, "src", "cli.ts");
+export function renderHookScript(target: HookTarget): string {
+  const cmd = [target.node, ...(target.runner ? [target.runner] : []), target.entry]
+    .map(shQuote)
+    .join(" ");
   return [
     "#!/bin/sh",
-    "# memory-for-agents post-commit hook — generated, do not edit (reinstall: npm run setup in the tool repo).",
+    "# memory-for-agents post-commit hook — generated, do not edit (reinstall: `npx memory-for-agents init`, or `npm run setup` in the tool repo).",
     "# Re-triages this repo's agent sessions and commits fresh memory after every commit.",
     "# Skipped: this hook's own commits (sentinel) and in-progress rebase/cherry-pick.",
     `[ -n "$${HOOK_SENTINEL}" ] && exit 0`,
-    `exec ${shQuote(node)} ${shQuote(tsxCli)} ${shQuote(cli)} --hook`,
+    `exec ${cmd} --hook`,
     "",
   ].join("\n");
 }
@@ -228,11 +251,11 @@ export interface HookInstall {
  * (repo-local config, reversible). Idempotent; a hand-edited script is
  * replaced — it is tool-owned, like the managed blocks.
  */
-export function installHook(repoPath: string): HookInstall {
+export function installHook(repoPath: string, target: HookTarget = devTarget()): HookInstall {
   const marker = ensureInstallMarker(repoPath);
   const dir = join(repoPath, HOOK_DIR);
   const file = join(dir, HOOK_FILE);
-  const script = renderHookScript(process.execPath, toolDir());
+  const script = renderHookScript(target);
   mkdirSync(dir, { recursive: true });
   const existed = existsSync(file);
   const hook: HookInstall["hook"] = !existed ? "created" : readFileSync(file, "utf-8") === script ? "unchanged" : "updated";

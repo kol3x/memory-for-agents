@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync, rmSync, statSync } from "node:fs";
 import { runHook, installHook, commitMemory, blockOnlyChange, HOOK_SENTINEL, decisionsPath } from "../src/hook.js";
-import { renderHookScript, toolDir } from "../src/hook.js";
+import { renderHookScript, toolDir, devTarget, installedTarget } from "../src/hook.js";
 import { parseDecisions, renderDecisionRows } from "../src/triage.js";
 import { renderBlock } from "../src/agents.js";
 import type { DiscoveredSession } from "../src/discovery.js";
@@ -115,7 +115,7 @@ describe("installHook", () => {
     expect(readFileSync(join(r, ".memory", "triage", "installed"), "utf-8")).toMatch(/^\d{4}-/);
     const file = join(r, ".githooks", "post-commit");
     expect(statSync(file).mode & 0o111).toBeTruthy();
-    expect(readFileSync(file, "utf-8")).toBe(renderHookScript(process.execPath, toolDir()));
+    expect(readFileSync(file, "utf-8")).toBe(renderHookScript(devTarget()));
     expect(readFileSync(file, "utf-8")).toContain(`${HOOK_SENTINEL}" ] && exit 0`);
     expect(sh(["config", "--get", "core.hooksPath"], r)).toBe(".githooks");
     // the script embeds local machine paths → gitignored, never committed
