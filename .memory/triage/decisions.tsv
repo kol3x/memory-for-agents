@@ -24,5 +24,6 @@ pi:01a255e0-6562-778f-a49a-dcec57824667	skip	predates install (memory installed 
 pi:01a25f2f-1c5f-722a-98b2-e01a5bcd0a68	keep	6 commits in session window
 pi:01a25fd8-0dda-722a-98b2-e01edeb8f4be	skip	no file changes (reads/Q&A only)
 pi:01a25ff9-f908-722a-98b2-e02199a554a6	keep	6 commits in session window
-pi:01a26478-3176-7590-adc7-f1af5a04fb7d	keep	1 commit in session window
-pi:01a26505-4dba-7590-adc7-f1b01013dced	keep	3 commits in session window
+pi:01a26478-3176-7590-adc7-f1af5a04fb7d	skip	1 commit in session window	manual
+pi:01a26505-4dba-7590-adc7-f1b01013dced	keep	4 commits in session window
+pi:01a2654d-2219-7590-adc7-f1b26b6badf2	keep	1 commit in session window

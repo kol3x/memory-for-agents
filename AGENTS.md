@@ -4,10 +4,10 @@
 
 - Never hand-edit `.memory/` contents (summaries, repo.md, inputs) — the memory tooling (`src/cli.ts`) is solely responsible for creating and updating them. If a summary is wrong, regenerate it via the CLI (with corrected inputs/prompt), don't patch files.
 
-<!-- memory-for-agents:begin (generated from .memory/repo.md — do not edit; updated: 2026-12-11T13:26:40.890Z) -->
+<!-- memory-for-agents:begin (generated from .memory/repo.md — do not edit; updated: 2026-12-11T13:44:51.656Z) -->
 Rule: commit code first, memory follows — the post-commit hook generates the memory commits.
 
-Memory layer for AI agents (local-first POC). TypeScript, fetch-only HTTP. Session summaries + repo-wide memory, automatic memory commits. 132 tests green (integration tests use a fake LLM client). npm publish (repo public from day 1); global npm install is the primary path, users run `--init` per repo. Works with pi now, more agents later via adapters.
+Memory layer for AI agents (local-first POC). TypeScript, fetch-only HTTP. Session summaries + repo-wide memory, automatic memory commits. 136 tests green (integration tests use a fake LLM client). npm publish (repo public from day 1); global npm install is the primary path, users run `--init` per repo. Works with pi now, more agents later via adapters.
 
 Scope framing: new repos save memory on commit (automatic hook); existing repos get deterministic triage of all past sessions into save/skip before summarizing, gated by an install cutoff (pre-cutoff history held back by default; `--all` restores). Net new-user flow: zero historical summaries to review on day one.
 
@@ -24,9 +24,9 @@ Automatic memory commits (post-commit hook):
 - After each commit, the hook binds to all repo sessions whose transcripts changed since their last summary — not the committing session — so hand commits and separate committer sessions both work. Recursion guarded by env sentinel on the hook's own commits (not path rules), so sessions editing AGENTS.md still get memory. Repo-only (ephemeral) keeps are excluded from per-commit summarization.
 - Even with no stale sessions, the hook sweeps orphaned tool-owned files into the memory commit.
 - Staleness: summary frontmatter records the summarized-message count; live sessions update incrementally — only the new tail is shaped (full fallback if the transcript shrank). `--hook` is the idempotent manual catch-up.
-- Session selection reuses decisions.tsv triage (deterministic, git-evidence-based, no LLM); verdicts re-evaluated each commit, manual-override rows pinned; the tool decides, no manual ignore list; the day-one setup session default-skips. Triage reads only call metadata — tools stay out of LLM input.
+- Session selection reuses decisions.tsv triage (deterministic, git-evidence-based, no LLM); verdicts re-evaluated each commit; the tool decides, no manual ignore list; the day-one setup session default-skips. Manual-override rows are pinned — the pin must be the tab-separated 4th column (`manual` inside the reason text doesn't pin; re-triage silently reverts to the machine verdict). A pinned skip auto-retracts: deletes and stages the summary (guarded for untracked/missing files); the deletion is what triggers the repo.md drop. Triage reads only call metadata — tools stay out of LLM input.
 - Hook stages only files it wrote; AGENTS.md staged only when outside-block content matches HEAD. decisions.tsv commits only alongside memory updates.
-- Known failure mode: a client wait-timeout can kill the hook mid-run (seen live 3×) — `--hook` is the idempotent catch-up; sentinel-suppress the hook deliberately so memory fires only after the last commit of a logical series.
+- Known failure mode: a client wait-timeout can kill the hook mid-run (seen live 4×) — `--hook` is the idempotent catch-up; sentinel-suppress the hook deliberately so memory fires only after the last commit of a logical series.
 
 Session-summary layer:
 - Pipeline: pi JSONL adapter → normalized transcript → input shaper → summarizer (pawmc-style prompt, OpenRouter, fetch-only) → markdown writer; `--debug` dumps every step.
@@ -35,7 +35,7 @@ Session-summary layer:
 - Exactly one frontmatter block per summary: both update paths strip frontmatter and feed body-only (code-enforced; the old prompt-line approach was removed). Damaged files deterministically repaired.
 - Private-data filter (prompt-enforced): never include usernames, home dirs, absolute paths, hostnames, emails, keys/tokens — refer generically. Deterministic post-check deferred.
 - Frontmatter: session, name, index, date, agent, model (all models used, first-seen order), `session_cost_usd` (exact per-message totals, no double-count, rounded up 2 decimals), summarized-message count. No token/cache fields; cwd dropped.
-- Filenames `<index>-<slug>.md`; slug from the model's `Name:` line, fallback first user message; re-runs reuse existing index/name (deterministic on updates — LLM-supplied name discarded).
+- Filenames `<index>-<slug>.md`; slug from the model's `Name:` line, fallback first user message; re-runs reuse existing index/name (deterministic on updates — LLM-supplied name discarded; the prompt still asks for a name as a format anchor).
 - Input only, no tools — tools-in dropped as a privacy liability; never reintroduce without resolving it.
 - Shaped input written only in `--debug` runs, to gitignored `.memory/inputs/` (never committed).
 - Day-one privacy-audit/remote-setup session intentionally left unsummarized — never summarize its transcript.
@@ -54,7 +54,7 @@ Repo-memory layer:
 - Single `.memory/repo.md` summarizing all session summaries; no prescribed structure; previous version included as context; privacy rule verbatim plus "keep it succinct".
 - Frontmatter: `updated` timestamp, cumulative `sessions_cost_usd`, `sessions:` map `<index>:<8-hex sha256>:<cost>`, plus a history aggregate. History is a per-session ledger: sessions fingerprinted before any LLM call — unchanged skip, new/changed re-bake individually, dropped entries removed via prompt (replaced the old history_sha full-rebake).
 - `sessions_cost_usd` = sum of incorporated sessions' own `session_cost_usd`; re-incorporation replaces a session's prior contribution; raw accumulation with 4-decimal storage (per-update rounding once inflated ~10×).
-- Drop handling: deleted summaries + `sessions:` rows drop from body and ledger on the next update; first live use showed the drop instruction too weak (line persisted) — fix in flight, unconfirmed; interacts with ephemeral keeps.
+- Drop handling: deleted summaries + their `sessions:` rows drop from body and ledger on the next update; the drop condition (ledger rows whose summary file is gone) is recomputed before any early-return gate, so a deletion committed by an earlier killed run still drops. The drop prompt instruction was too weak in first live use (line persisted) — fix unconfirmed; interacts with ephemeral keeps.
 - Chained onto every session-summary run (two LLM calls); `--repo` for manual catch-up; repo-update failure is a warning, not a command failure.
 
 Agent-memory sync:
@@ -69,5 +69,4 @@ Pending:
 - Deferred by user: full Claude Code session support (needs a subscription account); engines-floor verification on a real install.
 - Package not yet published to the npm registry; optional tweak: purge confirmation on uninstall.
 - Re-run `--init` in this repo to re-point its own hook at the universal target.
-- Untested multiplayer/concurrency behavior; possible duplicated orchestration across entry points (CLI / hook / init / backfill) — review findings.
 <!-- memory-for-agents:end -->
