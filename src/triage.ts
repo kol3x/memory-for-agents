@@ -104,7 +104,10 @@ const BASH_INFRA = new RegExp(
 );
 
 /** file redirect to a writable target — never /dev/null, never an fd dup (2>&1) */
-const REDIRECT = /(?:^|[^0-9&(])>{1,2}\s*(?!\/dev\/null)[\w./~"']/;
+// `-` excluded before `>`: `->` is never a shell redirect — it's an arrow
+// inside quoted program text (awk/sed/perl one-liners) or echo decorations;
+// matching it kept a pure-read review session that printed `"  -> " $0`
+const REDIRECT = /(?:^|[^0-9&(>-])>{1,2}\s*(?!\/dev\/null)[\w./~"']/;
 
 export type BashMutationKind = "content" | "infra" | null;
 

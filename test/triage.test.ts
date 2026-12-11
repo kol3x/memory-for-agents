@@ -62,6 +62,18 @@ describe("bashMutationKind", () => {
     expect(bashMutationKind("cmd > log 2>&1", REPO)).toBe("content");
     expect(bashMutationKind("git show abc 2>&1 | head", REPO)).toBeNull();
   });
+  it("does not count arrows inside quoted program text as redirects", () => {
+    // real false positive: a read-only review session whose awk print format
+    // contained "  -> " — it kept the session and a manual pin had to undo it
+    expect(
+      bashMutationKind(
+        'for f in src/*.ts; do echo "== $f"; grep -oE "from \\"\\./[a-z]+\\.js\\"" "$f" 2>/dev/null | sed \'s/from "\\.\\///;s/\\.js"//\'; done | awk \'/^== /{f=$2; print "\\n"f} ; NF && !/^== /{print "  -> " $0}\' | sed \'s/^$//\'',
+        REPO,
+      ),
+    ).toBeNull();
+    expect(bashMutationKind("echo a -> b", REPO)).toBeNull();
+    expect(bashMutationKind("git log --pretty='%h -> %s' | head", REPO)).toBeNull();
+  });
   it("buckets infra ops separately", () => {
     expect(bashMutationKind("npm install --save-dev wrangler@4.126.0", REPO)).toBe("infra");
     expect(bashMutationKind("git pull && git push", REPO)).toBe("infra");
