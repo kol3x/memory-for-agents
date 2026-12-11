@@ -2,6 +2,7 @@
 # Machine verdicts are recomputed on every commit and may flip as evidence
 # changes (edits landing later). Append "manual" as a 4th column to pin
 # a row; the tool keeps it as-is.
+# installed: 2026-12-10T11:58:20.439Z
 pi:01a212b0-9e03-76f8-b56a-acb0a348d400	keep	predates install (repo memory only)
 pi:01a21322-16b1-76f8-b56a-acb3afc3e37c	skip	predates install (memory installed later)
 pi:01a217d7-6bfe-76eb-9c83-5de59ec502d6	keep	predates install (repo memory only)
@@ -22,4 +23,6 @@ pi:01a25080-1ccc-73eb-8b1a-e0d0a98a208b	skip	predates install (memory installed 
 pi:01a255e0-6562-778f-a49a-dcec57824667	skip	predates install (memory installed later)
 pi:01a25f2f-1c5f-722a-98b2-e01a5bcd0a68	keep	6 commits in session window
 pi:01a25fd8-0dda-722a-98b2-e01edeb8f4be	skip	no file changes (reads/Q&A only)
-pi:01a25ff9-f908-722a-98b2-e02199a554a6	keep	4 commits in session window
+pi:01a25ff9-f908-722a-98b2-e02199a554a6	keep	6 commits in session window
+pi:01a26478-3176-7590-adc7-f1af5a04fb7d	keep	1 commit in session window
+pi:01a26505-4dba-7590-adc7-f1b01013dced	keep	3 commits in session window
