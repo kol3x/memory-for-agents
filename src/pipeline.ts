@@ -17,6 +17,8 @@ export interface RunOptions {
   llm: LlmClient;
   /** update-mode: incorporate into an existing summary instead of starting fresh */
   existingSummary?: string;
+  /** incremental update: shape only messages from this index on (tail of a still-live session) */
+  from?: number;
   debug?: boolean;
 }
 
@@ -34,8 +36,8 @@ export async function runPipeline(
     record("transcript", JSON.stringify(transcript, null, 2));
   }
 
-  // 2. shaped input (tool activity omitted by design)
-  const messages = shapeInput(transcript);
+  // 2. shaped input (tool activity omitted by design; `from` limits to the tail)
+  const messages = shapeInput(transcript, { from: opts.from });
   record("input", messages);
 
   // 3. prompt

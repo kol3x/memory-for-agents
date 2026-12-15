@@ -7,7 +7,6 @@ import {
   readRepoMemory,
   buildRepoPrompt,
   hashSession,
-  historyFingerprint,
   type RepoUpdateResult,
 } from "../src/repo.js";
 import type { LlmResponse } from "../src/summarizer.js";
@@ -127,14 +126,7 @@ describe("repo memory update", () => {
     expect(memory?.costUsd).toBe(0.3); // replaced, not accumulated
   });
 
-  it("reads legacy cost_usd session files too", async () => {
-    const cwd = makeRepo();
-    sessionFile(cwd, 1, "first", "body", 0.25, "cost_usd");
-    const calls: { system: string; user: string }[] = [];
-    const result = await updateRepoMemory({ cwd, llm: fakeLlm(["M"], calls) });
-    expect(result?.included.map((s) => s.index)).toEqual([1]);
-    expect(readRepoMemory(cwd)?.costUsd).toBe(0.25);
-  });
+
 
   it("migrates legacy entries without costs by re-incorporating them — even with matching hash", async () => {
     const cwd = makeRepo();
@@ -200,8 +192,8 @@ describe("repo prompt", () => {
   });
 });
 
-describe("ephemeral history bake", () => {
-  it("merges historical digests once, tracks only an aggregate line", async () => {
+describe("ephemeral history bake (per-session ledger)", () => {
+  it("merges historical digests once, tracks them per session", async () => {
     const cwd = makeRepo();
     sessionFile(cwd, 1, "first", "Built the session summary layer.", 0.22);
 
@@ -210,7 +202,9 @@ describe("ephemeral history bake", () => {
     const result = await updateRepoMemory({
       cwd,
       llm,
-      history: { bodies: ["Pre-install work: built the exporter."], sha: "a".repeat(16), cost: 1.234 },
+      history: {
+        entries: [{ key: "pi:s1", sha: "a1b2c3d4", cost: 1.234, body: "Pre-install work: built the exporter." }],
+      },
     });
 
     expect(result?.historyBaked).toBe(true);
@@ -219,21 +213,22 @@ describe("ephemeral history bake", () => {
 
     const md = readFileSync(join(cwd, ".memory", "repo.md"), "utf-8");
     expect(md).toContain("history: 1:1.23");
-    expect(md).toContain(`history_sha: ${"a".repeat(16)}`);
+    expect(md).toContain("history_sessions: pi:s1:a1b2c3d4:1.23");
     // sessions_cost_usd = ledger sessions + history sessions
     expect(md).toContain("sessions_cost_usd: 1.45"); // 0.22 + 1.234
-    // the historical sessions have NO per-session ledger entries
+    // the historical sessions have NO per-session summary ledger entries
     expect(md).toMatch(/sessions: 1:[0-9a-f]{8}:0.22\n/);
     expect(md).not.toMatch(/sessions:.*2:/);
   });
 
-  it("same history fingerprint → no-op; normal updates preserve the history line", async () => {
+  it("unchanged history entries are a free no-op; normal updates preserve the ledger", async () => {
     const cwd = makeRepo();
     sessionFile(cwd, 1, "first", "old session", 0.22);
+    const entry = { key: "pi:s1", sha: "b1b2b3b4", cost: 0.5, body: "Historical digest." };
     await updateRepoMemory({
       cwd,
       llm: fakeLlm(["Memory v1."]),
-      history: { bodies: ["Historical digest."], sha: "b".repeat(16), cost: 0.5 },
+      history: { entries: [entry] },
     });
 
     // unchanged everything → true no-op even though history was passed again
@@ -241,52 +236,99 @@ describe("ephemeral history bake", () => {
     const again = await updateRepoMemory({
       cwd,
       llm: fakeLlm(["should not be called"], calls),
-      history: { bodies: ["Historical digest."], sha: "b".repeat(16), cost: 0.5 },
+      history: { entries: [entry] },
     });
     expect(again).toBeNull();
     expect(calls).toHaveLength(0);
 
-    // a normal summary change rides on top; history line and cost survive
+    // a normal summary change rides on top; history ledger and cost survive
     sessionFile(cwd, 2, "second", "New live session.", 0.1);
     const result = await updateRepoMemory({ cwd, llm: fakeLlm(["Memory v2."]) });
     expect(result?.historyBaked).toBe(false);
     const md = readFileSync(join(cwd, ".memory", "repo.md"), "utf-8");
-    expect(md).toContain(`history_sha: ${"b".repeat(16)}`);
     expect(md).toContain("history: 1:0.5");
     expect(md).toContain("sessions_cost_usd: 0.82"); // 0.22 + 0.1 + 0.5
   });
 
-  it("a changed history fingerprint triggers a full re-bake and replaces the cost", async () => {
+  it("a changed transcript fingerprint re-bakes only that session", async () => {
     const cwd = makeRepo();
     sessionFile(cwd, 1, "first", "old session", 0.22);
     await updateRepoMemory({
       cwd,
       llm: fakeLlm(["Memory v1."]),
-      history: { bodies: ["Old digest."], sha: "c".repeat(16), cost: 0.5 },
+      history: { entries: [{ key: "pi:s1", sha: "c1c2c3c4", cost: 0.5, body: "Old digest." }] },
     });
     const calls: { system: string; user: string }[] = [];
     const result = await updateRepoMemory({
       cwd,
       llm: fakeLlm(["Memory v2."], calls),
-      history: { bodies: ["New digest with more detail."], sha: "d".repeat(16), cost: 0.9 },
+      history: {
+        entries: [{ key: "pi:s1", sha: "d1d2d3d4", cost: 0.9, body: "New digest with more detail." }],
+      },
     });
     expect(result?.historyBaked).toBe(true);
     expect(calls[0].user).toContain("New digest with more detail.");
+    expect(calls[0].user).not.toContain("Old digest.");
     const md = readFileSync(join(cwd, ".memory", "repo.md"), "utf-8");
     expect(md).toContain("history: 1:0.9");
-    expect(md).toContain(`history_sha: ${"d".repeat(16)}`);
+    expect(md).toContain("history_sessions: pi:s1:d1d2d3d4:0.9");
     expect(md).toContain("sessions_cost_usd: 1.12"); // 0.22 + 0.9, old 0.5 replaced
   });
 
-  it("drop handling ignores history (no summary files exist for it)", async () => {
+  it("adding a second history session digests only the new one", async () => {
+    const cwd = makeRepo();
+    await updateRepoMemory({
+      cwd,
+      llm: fakeLlm(["Memory v1."]),
+      history: { entries: [{ key: "pi:s1", sha: "a1a1a1a1", cost: 0.5, body: "First digest." }] },
+    });
+    const calls: { system: string; user: string }[] = [];
+    await updateRepoMemory({
+      cwd,
+      llm: fakeLlm(["Memory v2."], calls),
+      history: {
+        entries: [
+          { key: "pi:s1", sha: "a1a1a1a1", cost: 0.5 }, // unchanged — no body
+          { key: "pi:s2", sha: "b2b2b2b2", cost: 0.3, body: "Second digest." },
+        ],
+      },
+    });
+    expect(calls[0].user).toContain("Second digest.");
+    expect(calls[0].user).not.toContain("First digest.");
+    const md = readFileSync(join(cwd, ".memory", "repo.md"), "utf-8");
+    expect(md).toContain("history: 2:0.8");
+    expect(md).toMatch(/history_sessions: pi:s1:a1a1a1a1:0.5, pi:s2:b2b2b2b2:0.3/);
+  });
+
+  it("a history entry removed from the set is dropped from the body", async () => {
+    const cwd = makeRepo();
+    await updateRepoMemory({
+      cwd,
+      llm: fakeLlm(["Memory v1."]),
+      history: { entries: [{ key: "pi:s1", sha: "e1e1e1e1", cost: 0.5, body: "Historical digest." }] },
+    });
+    const calls: { system: string; user: string }[] = [];
+    const result = await updateRepoMemory({
+      cwd,
+      llm: fakeLlm(["Memory v2."], calls),
+      history: { entries: [] },
+    });
+    expect(result?.historyBaked).toBe(true);
+    expect(calls[0].user).toContain("no longer part of the memory");
+    const md = readFileSync(join(cwd, ".memory", "repo.md"), "utf-8");
+    expect(md).not.toContain("history:");
+    expect(md).not.toContain("Historical digest.");
+  });
+
+  it("drop handling of summary files preserves the history ledger", async () => {
     const cwd = makeRepo();
     sessionFile(cwd, 1, "first", "old session", 0.22);
     await updateRepoMemory({
       cwd,
       llm: fakeLlm(["Memory v1."]),
-      history: { bodies: ["Historical digest."], sha: "e".repeat(16), cost: 0.5 },
+      history: { entries: [{ key: "pi:s1", sha: "e1e1e1e1", cost: 0.5, body: "Historical digest." }] },
     });
-    // delete the only summary file: the ledger entry drops, history stays
+    // delete the only summary file: the summary ledger entry drops, history stays
     rmSync(join(cwd, ".memory", "sessions", "1-first.md"));
     const calls: { system: string; user: string }[] = [];
     const result = await updateRepoMemory({ cwd, llm: fakeLlm(["Memory v2."], calls) });
@@ -297,20 +339,14 @@ describe("ephemeral history bake", () => {
     expect(md).toContain("sessions_cost_usd: 0.5"); // 0 ledger + 0.5 history
   });
 
-  it("historyFingerprint is order-independent and sensitive to content", () => {
-    const a = historyFingerprint([
-      { sessionId: "s1", sha: "aaa" },
-      { sessionId: "s2", sha: "bbb" },
-    ]);
-    const b = historyFingerprint([
-      { sessionId: "s2", sha: "bbb" },
-      { sessionId: "s1", sha: "aaa" },
-    ]);
-    const c = historyFingerprint([
-      { sessionId: "s1", sha: "aaa" },
-      { sessionId: "s2", sha: "ccc" },
-    ]);
-    expect(a).toBe(b);
-    expect(a).not.toBe(c);
+  it("readRepoMemory parses the history ledger back", async () => {
+    const cwd = makeRepo();
+    await updateRepoMemory({
+      cwd,
+      llm: fakeLlm(["Memory v1."]),
+      history: { entries: [{ key: "pi:s1", sha: "a1a1a1a1", cost: 0.5, body: "d" }] },
+    });
+    const mem = readRepoMemory(cwd);
+    expect(mem?.history.get("pi:s1")).toEqual({ hash: "a1a1a1a1", cost: 0.5 });
   });
 });

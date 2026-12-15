@@ -18,7 +18,8 @@ import type { DiscoveredSession } from "./discovery.js";
  * "Landed" = a commit made after the session touched one of the files the
  * session edited (deterministic file-overlap check, not timing).
  *
- * Human review of the manifest can flip any verdict; edited calls win.
+ * Human overrides live in decisions.tsv (a "manual" 4th column pins a row);
+ * edited calls win over machine verdicts.
  *
  * History opt-out: an install marker records when memory came to a repo.
  * Sessions that ended before it default to skip — a new adopter starts with
@@ -26,9 +27,8 @@ import type { DiscoveredSession } from "./discovery.js";
  * cutoff for a run, and manual pins still win over the machine verdict.
  *
  * Artifacts (in <repo>/.memory/triage/):
- *   manifest.md    — human review table, contains snippets → local only
- *   decisions.tsv  — machine verdicts, no snippets → safe to commit
- *   installed      — install marker (ISO date), tool-owned, committable
+ *   decisions.tsv  — machine verdicts, no snippets, plus the install marker
+ *                    (a `# installed:` header line) — tool-owned, committable
  */
 
 export type Verdict = "keep" | "skip";
@@ -41,8 +41,6 @@ export interface TriageScorecard {
   date?: string;
   model?: string;
   title?: string;
-  /** first user message, truncated — manifest only, never in decisions.tsv */
-  snippet: string;
   totalTokens: number;
   costUsd: number;
   userMsgs: number;
@@ -106,7 +104,10 @@ const BASH_INFRA = new RegExp(
 );
 
 /** file redirect to a writable target — never /dev/null, never an fd dup (2>&1) */
-const REDIRECT = /(?:^|[^0-9&(])>{1,2}\s*(?!\/dev\/null)[\w./~"']/;
+// `-` excluded before `>`: `->` is never a shell redirect — it's an arrow
+// inside quoted program text (awk/sed/perl one-liners) or echo decorations;
+// matching it kept a pure-read review session that printed `"  -> " $0`
+const REDIRECT = /(?:^|[^0-9&(>-])>{1,2}\s*(?!\/dev\/null)[\w./~"']/;
 
 export type BashMutationKind = "content" | "infra" | null;
 
@@ -377,7 +378,6 @@ export function scorecard(
     date: session.startedAt ?? transcript.startedAt,
     model: session.model ?? transcript.model,
     title: session.title,
-    snippet: firstUser.replace(/\s+/g, " ").slice(0, 100),
     totalTokens,
     costUsd: transcript.spend?.costUsd ?? session.spend?.costUsd ?? 0,
     userMsgs,
@@ -428,16 +428,26 @@ export function lowValueTrait(
 }
 
 // ---------------------------------------------------------------------------
-// Install marker
+// Install marker — a `# installed:` header line inside decisions.tsv, so the
+// cutoff rides in the one triage artifact instead of a file of its own.
 // ---------------------------------------------------------------------------
 
-/** ISO-date marker recording when memory came to a repo; tool-owned, committed. */
+/** Legacy pre-header marker file, still read for cutoff continuity. */
 export function installMarkerPath(repoPath: string): string {
   return join(repoPath, ".memory", "triage", "installed");
 }
 
 /** Epoch ms of the install marker; null when missing or unparsable. */
 export function readInstallMarker(repoPath: string): number | null {
+  try {
+    const m = readFileSync(decisionsPath0(repoPath), "utf-8").match(/^# installed: (.+)$/m);
+    if (m) {
+      const ts = Date.parse(m[1].trim());
+      if (Number.isFinite(ts)) return ts;
+    }
+  } catch {
+    // no decisions.tsv yet
+  }
   try {
     const ts = Date.parse(readFileSync(installMarkerPath(repoPath), "utf-8").trim());
     return Number.isFinite(ts) ? ts : null;
@@ -446,10 +456,15 @@ export function readInstallMarker(repoPath: string): number | null {
   }
 }
 
+/** decisions.tsv path without importing hook.ts (which imports this module). */
+function decisionsPath0(repoPath: string): string {
+  return join(repoPath, ".memory", "triage", "decisions.tsv");
+}
+
 /**
- * Read the install marker, writing it at `now` on first touch — every entry
- * point (setup, triage, backfill, hook) creates it, so the cutoff applies
- * from the tool's first contact with a repo. Idempotent.
+ * Read the install marker, writing it into decisions.tsv's header at `now` on
+ * first touch — every entry point (init, triage, backfill, hook) creates it,
+ * so the cutoff applies from the tool's first contact with a repo. Idempotent.
  */
 export function ensureInstallMarker(
   repoPath: string,
@@ -457,8 +472,10 @@ export function ensureInstallMarker(
 ): { ts: number; created: boolean } {
   const existing = readInstallMarker(repoPath);
   if (existing !== null) return { ts: existing, created: false };
+  const file = decisionsPath0(repoPath);
   mkdirSync(join(repoPath, ".memory", "triage"), { recursive: true });
-  writeFileSync(installMarkerPath(repoPath), new Date(now).toISOString() + "\n");
+  // preserve any existing rows, add the header line
+  writeFileSync(file, renderDecisionRows(loadDecisionRows(file), now));
   return { ts: now, created: true };
 }
 
@@ -468,42 +485,12 @@ export function ensureInstallMarker(
 
 export interface TriageRun {
   scorecards: TriageScorecard[];
-  manifest: string;
   decisions: string;
   stats: {
     total: number;
     keep: number;
     skip: number;
   };
-}
-
-export function renderManifest(cards: TriageScorecard[]): string {
-  const head = [
-    "# Session triage — review manifest",
-    "",
-    "Local only, never committed (contains message snippets).",
-    "Edit `verdict` per row (keep/skip) to override a machine verdict; the",
-    "backfill consumes the corrected decisions.tsv.",
-    "",
-    "Columns: W=edit/write calls, R=read calls, B=bash calls (C=content-mutating bash),",
-    "off=tool calls on abandoned session-tree branches, commits=in-window commits,",
-    "landed=changed files touched by later commits (Y/N, – = not applicable).",
-    "",
-    "| # | date | agent | verdict | tok | min | W/R/B(C) | off | commits | landed | reason | snippet |",
-    "|---|------|-------|---------|-----|-----|----------|-----|---------|--------|--------|---------|",
-  ];
-  const rows = cards.map((c, i) => {
-    const date = c.date ? c.date.slice(0, 10) : "?";
-    const tok = c.totalTokens >= 1000 ? `${Math.round(c.totalTokens / 1000)}k` : String(c.totalTokens);
-    const min = c.minutes === null ? "?" : String(c.minutes);
-    const landed = c.landedLater === null ? "–" : c.landedLater ? "Y" : "N";
-    return `| ${i + 1} | ${date} | ${c.agent} | ${c.verdict} | ${tok} | ${min} | ${c.tools.writeLike}/${c.tools.readLike}/${c.tools.bash}(${c.tools.bashContent}) | ${c.offPathToolCalls} | ${c.commits} | ${landed} | ${c.reason} | ${escapeCell(c.snippet)} |`;
-  });
-  return [...head, ...rows, ""].join("\n");
-}
-
-function escapeCell(s: string): string {
-  return s.replace(/\|/g, "\\|");
 }
 
 export interface DecisionRow {
@@ -521,15 +508,17 @@ const DECISIONS_HEADER =
   "# changes (edits landing later). Append \"manual\" as a 4th column to pin\n" +
   "# a row; the tool keeps it as-is.";
 
-export function renderDecisionRows(rows: DecisionRow[]): string {
+/** Render the ledger; `installedMs` adds/refreshes the `# installed:` marker line. */
+export function renderDecisionRows(rows: DecisionRow[], installedMs?: number): string {
   const lines = [DECISIONS_HEADER]; // no snippets, no paths
+  if (installedMs !== undefined) lines.push(`# installed: ${new Date(installedMs).toISOString()}`);
   for (const r of rows) {
     lines.push([r.key, r.verdict, r.reason, r.manual ? "manual" : ""].join("\t").replace(/\t$/, ""));
   }
   return lines.join("\n") + "\n";
 }
 
-export function renderDecisions(cards: TriageScorecard[]): string {
+export function renderDecisions(cards: TriageScorecard[], installedMs?: number): string {
   return renderDecisionRows(
     cards.map((c) => ({
       key: `${c.agent}:${c.sessionId}`,
@@ -598,7 +587,7 @@ export function mergeDecisions(
  */
 /**
  * Triage every discovered session deterministically. No LLM involved;
- * ambiguous cases default to skip (they stay visible in the manifest).
+ * ambiguous cases default to skip (they stay visible in decisions.tsv).
  */
 export function runTriage(
   sessions: DiscoveredSession[],
@@ -618,5 +607,5 @@ export function runTriage(
     skip: cards.filter((c) => c.verdict === "skip").length,
   };
 
-  return { scorecards: cards, manifest: renderManifest(cards), decisions: renderDecisions(cards), stats };
+  return { scorecards: cards, decisions: renderDecisions(cards), stats };
 }

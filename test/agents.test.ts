@@ -71,7 +71,6 @@ describe("agent entry-point sync", () => {
     let result = syncAgents(cwd);
     expect(result?.shimsCreated).toEqual([]);
     expect(existsSync(join(cwd, "CLAUDE.md"))).toBe(false);
-    expect(existsSync(join(cwd, "GEMINI.md"))).toBe(false);
 
     // on demand
     result = syncAgents(cwd, ["claude"]);
@@ -80,12 +79,10 @@ describe("agent entry-point sync", () => {
     expect(claude).toContain("memory-for-agents:shim agent=claude");
     expect(claude).toContain("@.memory/repo.md");
 
-    // user-owned GEMINI.md is never touched, even when requested
-    writeFileSync(join(cwd, "GEMINI.md"), "# My own Gemini notes\n");
-    result = syncAgents(cwd, ["claude", "gemini"]);
-    expect(result?.shimsCreated).toEqual([]); // claude exists now
-    expect(result?.shimsSkipped).toEqual(["gemini"]);
-    expect(readFileSync(join(cwd, "GEMINI.md"), "utf-8")).toBe("# My own Gemini notes\n");
+    // gemini is not a target — an unknown --agents id is simply ignored
+    result = syncAgents(cwd, ["gemini"]);
+    expect(result?.shimsCreated).toEqual([]);
+    expect(existsSync(join(cwd, "GEMINI.md"))).toBe(false);
 
     // auto-chain keeps existing shims fresh (content unchanged → no refresh)
     result = syncAgents(cwd);

@@ -44,7 +44,6 @@ describe("ensureGitignore", () => {
     expect(content).toContain("keep-me/");
     expect(content).toContain("keep-me-too/");
     expect(content).not.toContain(".memory/old/");
-    expect(content).toContain(".memory/triage/manifest.md");
     // exactly one block
     expect(content.match(/memory-for-agents:begin/g)).toHaveLength(1);
   });
@@ -52,7 +51,6 @@ describe("ensureGitignore", () => {
   it("lists the artifact set we rely on", () => {
     expect(LOCAL_ARTIFACTS).toContain(".memory/inputs/");
     expect(LOCAL_ARTIFACTS).toContain(".memory/debug/");
-    expect(LOCAL_ARTIFACTS).toContain(".memory/triage/manifest.md");
     expect(existsSync(join(cwd, ".gitignore"))).toBe(true);
   });
 });

@@ -50,6 +50,7 @@ export interface NormalizedTranscript {
   agent?: string;
   cwd?: string;
   startedAt?: string;
+  /** every model used in the session, first-seen order ("a, b") */
   model?: string;
   spend?: SessionSpend;
   messages: NormalizedMessage[];

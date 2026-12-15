@@ -62,6 +62,18 @@ describe("bashMutationKind", () => {
     expect(bashMutationKind("cmd > log 2>&1", REPO)).toBe("content");
     expect(bashMutationKind("git show abc 2>&1 | head", REPO)).toBeNull();
   });
+  it("does not count arrows inside quoted program text as redirects", () => {
+    // real false positive: a read-only review session whose awk print format
+    // contained "  -> " — it kept the session and a manual pin had to undo it
+    expect(
+      bashMutationKind(
+        'for f in src/*.ts; do echo "== $f"; grep -oE "from \\"\\./[a-z]+\\.js\\"" "$f" 2>/dev/null | sed \'s/from "\\.\\///;s/\\.js"//\'; done | awk \'/^== /{f=$2; print "\\n"f} ; NF && !/^== /{print "  -> " $0}\' | sed \'s/^$//\'',
+        REPO,
+      ),
+    ).toBeNull();
+    expect(bashMutationKind("echo a -> b", REPO)).toBeNull();
+    expect(bashMutationKind("git log --pretty='%h -> %s' | head", REPO)).toBeNull();
+  });
   it("buckets infra ops separately", () => {
     expect(bashMutationKind("npm install --save-dev wrangler@4.126.0", REPO)).toBe("infra");
     expect(bashMutationKind("git pull && git push", REPO)).toBe("infra");
@@ -120,7 +132,7 @@ describe("gitHistory", () => {
   });
 });
 
-describe("install marker", () => {
+describe("install marker (decisions.tsv header)", () => {
   it("is created on first touch with the given time and never re-dated", () => {
     const dir = mkdtempSync(join(tmpdir(), "triage-marker-"));
     try {
@@ -128,16 +140,43 @@ describe("install marker", () => {
       const ts = Date.parse("2026-06-01T00:00:00Z");
       expect(ensureInstallMarker(dir, ts)).toEqual({ ts, created: true });
       expect(readInstallMarker(dir)).toBe(ts);
-      expect(readFileSync(installMarkerPath(dir), "utf-8")).toBe("2026-06-01T00:00:00.000Z\n");
+      const file = readFileSync(join(dir, ".memory", "triage", "decisions.tsv"), "utf-8");
+      expect(file).toContain("# installed: 2026-06-01T00:00:00.000Z");
       // idempotent: a later call reads, never rewrites
       expect(ensureInstallMarker(dir, ts + 1000)).toEqual({ ts, created: false });
-      expect(readFileSync(installMarkerPath(dir), "utf-8")).toBe("2026-06-01T00:00:00.000Z\n");
+      expect(readFileSync(join(dir, ".memory", "triage", "decisions.tsv"), "utf-8")).toBe(file);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
   });
 
-  it("treats missing or unparsable content as absent", () => {
+  it("preserves existing decision rows when adding the marker line", () => {
+    const dir = mkdtempSync(join(tmpdir(), "triage-marker-"));
+    try {
+      mkdirSync(join(dir, ".memory", "triage"), { recursive: true });
+      writeFileSync(join(dir, ".memory", "triage", "decisions.tsv"), "pi:abc\tkeep\tcommits in window\n");
+      const ts = Date.parse("2026-07-01T00:00:00Z");
+      expect(ensureInstallMarker(dir, ts)).toEqual({ ts, created: true });
+      const file = readFileSync(join(dir, ".memory", "triage", "decisions.tsv"), "utf-8");
+      expect(file).toContain("pi:abc\tkeep\tcommits in window");
+      expect(file).toContain("# installed: 2026-07-01T00:00:00.000Z");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("reads the legacy installed-file marker for cutoff continuity", () => {
+    const dir = mkdtempSync(join(tmpdir(), "triage-marker-"));
+    try {
+      mkdirSync(join(dir, ".memory", "triage"), { recursive: true });
+      writeFileSync(installMarkerPath(dir), "2026-05-01T00:00:00.000Z\n");
+      expect(readInstallMarker(dir)).toBe(Date.parse("2026-05-01T00:00:00.000Z"));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("treats unparsable legacy content as absent", () => {
     const dir = mkdtempSync(join(tmpdir(), "triage-marker-"));
     try {
       mkdirSync(join(dir, ".memory", "triage"), { recursive: true });

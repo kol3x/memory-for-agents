@@ -10,7 +10,7 @@ import {
   sourceFingerprint,
   stripFrontmatter,
 } from "./writer.js";
-import { historyFingerprint } from "./repo.js";
+import { readRepoMemory, type HistoryEntry } from "./repo.js";
 import type { DiscoveredSession } from "./discovery.js";
 
 /**
@@ -18,14 +18,15 @@ import type { DiscoveredSession } from "./discovery.js";
  *
  * Two destinations, decided by the caller-supplied `route`:
  *   summary — full summary written to .memory/sessions/ (committed)
- *   history — ephemeral digest: summarized in memory, merged into the repo
- *             memory in one bake, never written to disk or tracked
- *             per-session (nothing the user must review before sharing)
+ *   history — ephemeral digest: merged into the repo memory, never written
+ *             to disk (nothing the user must review before sharing). Tracked
+ *             per session in repo.md's history ledger: a transcript whose
+ *             fingerprint is unchanged skips the LLM call entirely.
  *
  * Concurrent (pool), skips sessions that already have a summary, and leaves
  * the chained repo-memory update to the caller (one update for the whole
- * run, carrying the history bake). Indices are pre-allocated chronologically
- * so files sort by session date regardless of LLM completion order.
+ * run, carrying the history entries). Indices are pre-allocated
+ * chronologically so files sort by session date regardless of LLM order.
  */
 
 export type BackfillRoute = "summary" | "history";
@@ -43,20 +44,20 @@ export interface BackfillOptions {
 
 export interface BackfillOutcome {
   session: DiscoveredSession;
-  status: "summarized" | "history" | "skipped-existing" | "failed";
+  status: "summarized" | "history" | "skipped-existing" | "skipped-unchanged" | "failed";
   path?: string;
   name?: string;
   index?: number;
   error?: string;
 }
 
+/** The full current set of historical sessions, for incremental repo bakes. */
 export interface HistoryBake {
-  /** ephemeral digest bodies, chronological */
-  bodies: string[];
-  /** fingerprint of the historical session set (idempotency key) */
-  sha: string;
-  /** the sessions' own LLM spend, rounded up per session */
-  costUsd: number;
+  entries: HistoryEntry[];
+  /** entries digested this run (LLM spent) */
+  fresh: number;
+  /** entries whose transcript fingerprint matched the ledger — skipped free */
+  unchanged: number;
 }
 
 export interface BackfillResult {
@@ -64,8 +65,10 @@ export interface BackfillResult {
   /** total USD spent by the backfill's own LLM calls */
   llmCostUsd: number;
   summarized: number;
-  /** sessions digested ephemerally into the repo memory */
+  /** sessions digested ephemerally into the repo memory this run */
   historyCount: number;
+  /** history sessions skipped free (transcript unchanged since last bake) */
+  historyUnchanged: number;
   skippedExisting: number;
   failed: number;
   gitignore: "created" | "updated" | "unchanged";
@@ -79,7 +82,8 @@ export interface SummarizedSession {
   index: number;
   /** summary file (repo-relative path via `file`) */
   file: string;
-  inputFile: string;
+  /** shaped-input file, only in debug mode */
+  inputFile?: string;
   /** cost of the summarization call */
   costUsd: number;
 }
@@ -97,12 +101,17 @@ export async function summarizeSession(
 ): Promise<SummarizedSession> {
   const transcript = session.load();
   const existing = findExistingSummary(cwd, session.sessionId);
+  // incremental tail: the existing summary covers its first N messages, so a
+  // still-live session re-summarizes only what came after (full input when
+  // there is no recorded count, or when the transcript shrank below it)
+  const from = existing?.sourceMessages ?? 0;
   const result = await runPipeline(transcript, {
     llm: opts.llm,
     // update context is the summary BODY only — frontmatter is metadata the
     // writer owns; feeding it back made models echo (and stack) it
     existingSummary:
       opts.existingSummary ?? (existing ? stripFrontmatter(existing.content) : undefined),
+    from,
   });
   const name = existing?.name ?? slugify(result.name ?? session.title ?? sessionName(transcript));
   const index = existing?.index ?? opts.index ?? nextIndex(cwd);
@@ -118,6 +127,7 @@ export async function summarizeSession(
     input: result.input,
     summary: result.summary,
     sourceSha: sourceFingerprint(transcript),
+    sourceMessages: transcript.messages.length,
   });
   return {
     session,
@@ -164,6 +174,8 @@ export async function runBackfill(
   const todo = sessions.filter((s) => findExistingSummary(cwd, s.sessionId) === null);
   const summaries = todo.filter((s) => routeOf(s) === "summary");
   const history = todo.filter((s) => routeOf(s) === "history");
+  // current history ledger — fingerprints are compared against it per session
+  const historyLedger = readRepoMemory(cwd)?.history ?? new Map();
   const limited = opts.limit ? summaries.slice(0, opts.limit) : summaries;
 
   // pre-allocate indices so concurrent writes never race and files stay
@@ -192,18 +204,27 @@ export async function runBackfill(
       };
     }),
     pool(history, opts.concurrency ?? 5, async (session) => {
-      // ephemeral: summarize in memory, persist nothing — no summary file,
-      // no shaped input; the digest is merged into the repo memory once
+      // ephemeral: digest in memory, persist nothing — no summary file, no
+      // shaped input. Per-session fingerprint: unchanged transcripts skip the
+      // LLM entirely and keep their ledger entry as-is.
       const transcript = session.load();
+      const sha = sourceFingerprint(transcript);
+      const key = `${session.agent}:${session.sessionId}`;
+      const rec = historyLedger.get(key);
+      if (rec && rec.hash === sha) {
+        return { session, key, sha, body: undefined, cost: rec.cost ?? 0, startedAt: transcript.startedAt ?? session.startedAt ?? "", unchanged: true };
+      }
       const result = await runPipeline(transcript, { llm: opts.llm });
       const cost = roundCostUp(result.usage?.cost ?? 0);
       llmCostUsd += cost;
       return {
         session,
+        key,
+        sha,
         body: result.summary,
         cost,
-        sha: sourceFingerprint(transcript),
         startedAt: transcript.startedAt ?? session.startedAt ?? "",
+        unchanged: false,
       };
     }),
   ]);
@@ -222,20 +243,28 @@ export async function runBackfill(
     }
   }
 
+  const historyEntries: HistoryEntry[] = [];
+  let historyFresh = 0;
+  let historyUnchanged = 0;
   let historyBake: HistoryBake | undefined;
   const historyDone: {
     session: DiscoveredSession;
-    body: string;
-    cost: number;
+    key: string;
     sha: string;
+    body?: string;
+    cost: number;
     startedAt: string;
+    unchanged: boolean;
   }[] = [];
   for (let i = 0; i < historyResults.length; i++) {
     const r = historyResults[i];
     const session = history[i];
     if (r.status === "fulfilled") {
       historyDone.push(r.value);
-      const o: BackfillOutcome = { session, status: "history" };
+      const o: BackfillOutcome = {
+        session,
+        status: r.value.unchanged ? "skipped-unchanged" : "history",
+      };
       outcomes.push(o);
       opts.onResult?.(o);
     } else {
@@ -247,11 +276,12 @@ export async function runBackfill(
   }
   if (historyDone.length > 0) {
     historyDone.sort((a, b) => a.startedAt.localeCompare(b.startedAt));
-    historyBake = {
-      bodies: historyDone.map((h) => h.body),
-      sha: historyFingerprint(historyDone.map((h) => ({ sessionId: h.session.sessionId, sha: h.sha }))),
-      costUsd: roundCostUp(historyDone.reduce((acc, h) => acc + h.cost, 0)),
-    };
+    for (const h of historyDone) {
+      historyEntries.push({ key: h.key, sha: h.sha, cost: h.cost, body: h.body });
+      if (h.unchanged) historyUnchanged++;
+      else historyFresh++;
+    }
+    historyBake = { entries: historyEntries, fresh: historyFresh, unchanged: historyUnchanged };
   }
 
   // sessions not processed (skipped-existing or beyond limit)
@@ -271,6 +301,7 @@ export async function runBackfill(
     llmCostUsd,
     summarized: outcomes.filter((o) => o.status === "summarized").length,
     historyCount: outcomes.filter((o) => o.status === "history").length,
+    historyUnchanged: outcomes.filter((o) => o.status === "skipped-unchanged").length,
     skippedExisting: outcomes.filter((o) => o.status === "skipped-existing").length,
     failed: outcomes.filter((o) => o.status === "failed").length,
     gitignore,

@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { mkdtempSync, writeFileSync, chmodSync, statSync, existsSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { keyFilePath, readStoredKey, storeKey, resolveApiKey } from "../src/keys.js";
+import { keyFilePath, readStoredKey, storeKey, resolveApiKey, readStoredModel, DEFAULT_MODEL } from "../src/keys.js";
 
 let dir: string;
 const fresh = () => {
@@ -29,12 +29,25 @@ describe("keys", () => {
     expect(readStoredKey(p)).toBe("new");
   });
 
-  it("env var wins over the stored key; both absent → undefined", () => {
+  it("key is read from the stored keyfile only — no env fallback", () => {
     const p = fresh();
-    expect(resolveApiKey({}, p)).toBeUndefined();
+    expect(resolveApiKey(p)).toBeUndefined();
     storeKey("file-key", p);
-    expect(resolveApiKey({}, p)).toBe("file-key");
-    expect(resolveApiKey({ OPENROUTER_API_KEY: "env-key" }, p)).toBe("env-key");
+    expect(resolveApiKey(p)).toBe("file-key");
+  });
+
+  it("model config: file value wins, missing/empty file → default", () => {
+    const h = mkdtempSync(join(tmpdir(), "keys-model-"));
+    const file = join(h, "model");
+    try {
+      expect(readStoredModel(file)).toBe(DEFAULT_MODEL);
+      writeFileSync(file, "vendor/other-model\n");
+      expect(readStoredModel(file)).toBe("vendor/other-model");
+      writeFileSync(file, "   \n");
+      expect(readStoredModel(file)).toBe(DEFAULT_MODEL);
+    } finally {
+      rmSync(h, { recursive: true, force: true });
+    }
   });
 
   it("refuses to store an empty key", () => {

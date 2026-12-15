@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync, rmSync, readdirSync } from "node:fs";
 import { runBackfill, summarizeSession } from "../src/backfill.js";
+import { updateRepoMemory } from "../src/repo.js";
 import type { DiscoveredSession } from "../src/discovery.js";
 import type { LlmClient } from "../src/summarizer.js";
 import type { NormalizedTranscript } from "../src/types.js";
@@ -86,16 +87,16 @@ describe("runBackfill", () => {
       // h1 → committed summary; h2 → ephemeral digest only
       expect(result.summarized).toBe(1);
       expect(result.historyCount).toBe(1);
-      expect(result.history?.bodies).toHaveLength(1);
-      expect(result.history?.sha).toMatch(/^[0-9a-f]{16}$/);
-      expect(result.history?.costUsd).toBeGreaterThan(0);
+      expect(result.history?.fresh).toBe(1);
+      expect(result.history?.entries).toHaveLength(1);
+      expect(result.history?.entries[0].key).toBe("pi:h2");
+      expect(result.history?.entries[0].sha).toMatch(/^[0-9a-f]{12}$/);
+      expect(result.history?.entries[0].body).toBeTruthy();
+      expect(result.history?.entries[0].cost).toBeGreaterThan(0);
       expect(existsSync(join(dir, ".memory", "sessions", "1-test-session.md"))).toBe(true);
       expect(existsSync(join(dir, ".memory", "sessions", "2-test-session.md"))).toBe(false);
-      // no shaped input for the ephemeral digest; the summary's own input exists
-      const inputs = existsSync(join(dir, ".memory", "inputs"))
-        ? readdirSync(join(dir, ".memory", "inputs"))
-        : [];
-      expect(inputs).toEqual(["1-test-session.md"]);
+      // no shaped inputs at all (input files are debug-mode only)
+      expect(existsSync(join(dir, ".memory", "inputs"))).toBe(false);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -113,6 +114,34 @@ describe("runBackfill", () => {
       expect(result.historyCount).toBe(0);
       expect(result.history).toBeUndefined();
       expect(result.skippedExisting).toBe(1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("a rerun with an unchanged transcript skips the history LLM call", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "backfill-hist3-"));
+    try {
+      // seed the ledger by baking once (the CLI chains the repo update after the run)
+      const first = await runBackfill([fakeSession("h1")], dir, { llm: fakeLlm, route: () => "history" });
+      expect(first.historyCount).toBe(1);
+      const bakeLlm: LlmClient = async () => ({ text: "Memory v1." });
+      await updateRepoMemory({ cwd: dir, llm: bakeLlm, history: { entries: first.history!.entries } });
+      const costAfterFirst = first.llmCostUsd;
+
+      const calls = 0;
+      const countingLlm: LlmClient = async () => {
+        void calls;
+        return { text: "Name: x\nshould not be called" };
+      };
+      const second = await runBackfill([fakeSession("h1")], dir, { llm: countingLlm, route: () => "history" });
+      expect(second.historyCount).toBe(0);
+      expect(second.historyUnchanged).toBe(1);
+      expect(second.llmCostUsd).toBe(0);
+      expect(second.llmCostUsd).toBeLessThan(costAfterFirst || 1);
+      // the ledger entry survives with its recorded digest cost
+      expect(second.history?.entries[0].cost).toBe(first.history!.entries[0].cost);
+      expect(second.history?.entries[0].body).toBeUndefined();
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -138,8 +167,8 @@ describe("runBackfill", () => {
     const md = readFileSync(join(cwd, ".memory", "sessions", files[0]), "utf-8");
     expect(md).toContain("session: a");
     expect(md).toContain("session_cost_usd: 0.5");
-    // shaped input paired by basename
-    expect(existsSync(join(cwd, ".memory", "inputs", files[0]))).toBe(true);
+    // shaped inputs are debug-only — never written in normal backfill runs
+    expect(existsSync(join(cwd, ".memory", "inputs"))).toBe(false);
 
     // rerun: everything skipped as existing
     const res2 = await runBackfill(sessions, cwd, { llm: fakeLlm });
