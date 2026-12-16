@@ -2,6 +2,7 @@ import type {
   NormalizedTranscript,
   PipelineResult,
   PipelineStep,
+  PipelineStepName,
 } from "./types.js";
 import type { LlmClient } from "./summarizer.js";
 import { buildPrompt } from "./summarizer.js";
@@ -27,11 +28,11 @@ export async function runPipeline(
   opts: RunOptions,
 ): Promise<PipelineResult> {
   const steps: PipelineStep[] = [];
-  const record = (name: string, content: string) => {
+  const record = (name: PipelineStepName, content: string) => {
     steps.push({ name, content });
   };
 
-  // 1. transcript (debug only — never leaves the machine otherwise)
+  // 1. transcript (recorded only in debug mode)
   if (opts.debug) {
     record("transcript", JSON.stringify(transcript, null, 2));
   }

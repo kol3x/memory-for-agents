@@ -17,8 +17,8 @@ import {
 
 const fixture = readFileSync(join(__dirname, "fixtures", "pi-session.jsonl"), "utf-8");
 
-const stubLlm = async ({ user }: { system: string; user: string }) => ({
-  text: `Name: session summary layer\nSUMMARY OF INPUT (${user.length} chars)`,
+const stubLlm = async (opts: { system: string; user: string }) => ({
+  text: `Name: session summary layer\nSUMMARY OF INPUT (${opts.user.length} chars)`,
 });
 
 const stubNoName = async () => ({ text: "plain summary" });
@@ -72,6 +72,7 @@ describe("markdown writer", () => {
     expect(md).toContain("model: test-model");
     expect(md).toContain("session_cost_usd: 0.01"); // 0.0021 rounds up to 2 decimals
     expect(md).not.toContain("cwd:");
+    expect(md).not.toContain(dir); // the actual cwd value never leaks either
     expect(md).toContain("SUMMARY OF INPUT");
 
     // paired input artifact lands in .memory/inputs/ with the same basename
