@@ -26,4 +26,6 @@ pi:01a25fd8-0dda-722a-98b2-e01edeb8f4be	skip	no file changes (reads/Q&A only)
 pi:01a25ff9-f908-722a-98b2-e02199a554a6	keep	6 commits in session window
 pi:01a26478-3176-7590-adc7-f1af5a04fb7d	skip	1 commit in session window	manual
 pi:01a26505-4dba-7590-adc7-f1b01013dced	keep	4 commits in session window
-pi:01a2654d-2219-7590-adc7-f1b26b6badf2	keep	3 commits in session window
+pi:01a2654d-2219-7590-adc7-f1b26b6badf2	keep	5 commits in session window
+pi:01a27e19-cb4d-73a5-8c69-29eca07227b5	skip	untraceable changes, ambiguous — default skip
+pi:01a27efb-3589-73a5-8c69-29eefecf3826	keep	7 commits in session window
