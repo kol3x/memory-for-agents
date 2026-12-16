@@ -3,11 +3,11 @@ import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync, rmSync } from "node:fs";
-import { runBackfill, summarizeSession } from "../src/triage/backfill.js";
-import { updateRepoMemory } from "../src/repo/repo.js";
-import type { DiscoveredSession } from "../src/triage/discovery.js";
-import type { LlmClient } from "../src/core/summarizer.js";
-import type { NormalizedTranscript } from "../src/core/types.js";
+import { runBackfill, summarizeSession } from "../../src/triage/backfill.js";
+import { updateRepoMemory } from "../../src/repo/repo.js";
+import type { DiscoveredSession } from "../../src/triage/discovery.js";
+import type { LlmClient } from "../../src/core/summarizer.js";
+import type { NormalizedTranscript } from "../../src/core/types.js";
 
 let cwd: string;
 

@@ -3,13 +3,13 @@ import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync, rmSync, statSync } from "node:fs";
-import { runHook, installHook, commitMemory, blockOnlyChange, HOOK_SENTINEL, decisionsPath } from "../src/install/hook.js";
-import { renderHookScript } from "../src/install/hook.js";
-import { parseDecisions, renderDecisionRows } from "../src/triage/triage.js";
-import { renderBlock } from "../src/agents/agents.js";
-import type { DiscoveredSession } from "../src/triage/discovery.js";
-import type { LlmClient } from "../src/core/summarizer.js";
-import type { NormalizedTranscript } from "../src/core/types.js";
+import { runHook, installHook, commitMemory, blockOnlyChange, HOOK_SENTINEL, decisionsPath } from "../../src/install/hook.js";
+import { renderHookScript } from "../../src/install/hook.js";
+import { parseDecisions, renderDecisionRows } from "../../src/triage/triage.js";
+import { renderBlock } from "../../src/agents/agents.js";
+import type { DiscoveredSession } from "../../src/triage/discovery.js";
+import type { LlmClient } from "../../src/core/summarizer.js";
+import type { NormalizedTranscript } from "../../src/core/types.js";
 
 const sh = (args: string[], cwd: string) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf-8" }).trim();
 

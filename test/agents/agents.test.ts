@@ -7,7 +7,7 @@ import {
   renderBlock,
   BLOCK_BEGIN,
   BLOCK_END,
-} from "../src/agents/agents.js";
+} from "../../src/agents/agents.js";
 
 const REPO_MD =
   "---\nupdated: 2026-11-26T13:45:47.142Z\nsessions: 1:1fa4bf8c:0.22\nsessions_cost_usd: 0.22\n---\n\nMemory body v1.\n";

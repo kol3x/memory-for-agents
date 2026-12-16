@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { parsePiSession } from "../src/agents/pi.js";
+import { parsePiSession } from "../../src/agents/pi.js";
 
-const fixture = readFileSync(join(__dirname, "fixtures", "pi-session.jsonl"), "utf-8");
+const fixture = readFileSync(join(__dirname, "../fixtures", "pi-session.jsonl"), "utf-8");
 
 describe("pi adapter", () => {
   const t = parsePiSession(fixture);

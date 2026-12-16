@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { runPipeline } from "../src/core/pipeline.js";
-import { makeTranscript } from "./helpers.js";
+import { runPipeline } from "../../src/core/pipeline.js";
+import { makeTranscript } from "../helpers.js";
 
 const stubLlm = async (opts: { system: string; user: string }) => ({
   text: `Name: session summary layer\nSUMMARY OF INPUT (${opts.user.length} chars)`,

@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { sessionName, slugify } from "../src/core/naming.js";
-import { parsePiSession } from "../src/agents/pi.js";
+import { sessionName, slugify } from "../../src/core/naming.js";
+import { parsePiSession } from "../../src/agents/pi.js";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-const fixture = readFileSync(join(__dirname, "fixtures", "pi-session.jsonl"), "utf-8");
+const fixture = readFileSync(join(__dirname, "../fixtures", "pi-session.jsonl"), "utf-8");
 
 describe("session naming", () => {
   it("derives the name from the first user message", () => {
