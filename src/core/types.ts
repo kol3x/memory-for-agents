@@ -13,20 +13,20 @@ export type NormalizedRole = "user" | "assistant" | "tool";
 
 export interface NormalizedMessage {
   role: NormalizedRole;
-  timestamp?: number;
+  timestamp?: number | undefined;
   /** true when the message sits on an abandoned session-tree branch (pi
    * rewinds): excluded from summary input, counted separately in triage */
-  branched?: boolean;
+  branched?: boolean | undefined;
   /** user/assistant plain text */
-  text?: string;
+  text?: string | undefined;
   /** assistant: thinking blocks (kept out of summary input by default) */
-  thinking?: string;
+  thinking?: string | undefined;
   /** assistant: tool invocations */
   toolCalls?: ToolCall[];
   /** tool result message */
-  toolName?: string;
-  toolCallId?: string;
-  toolOutput?: string;
+  toolName?: string | undefined;
+  toolCallId?: string | undefined;
+  toolOutput?: string | undefined;
   toolError?: boolean;
 }
 
@@ -47,22 +47,22 @@ export interface SessionSpend {
 export interface NormalizedTranscript {
   sessionId: string;
   /** e.g. "pi" — set by the adapter */
-  agent?: string;
-  cwd?: string;
-  startedAt?: string;
+  agent?: string | undefined;
+  cwd?: string | undefined;
+  startedAt?: string | undefined;
   /** every model used in the session, first-seen order ("a, b") */
-  model?: string;
-  spend?: SessionSpend;
+  model?: string | undefined;
+  spend?: SessionSpend | undefined;
   messages: NormalizedMessage[];
 }
 
 /** usage of a single LLM call (e.g. the summarization call) */
 export interface LlmUsage {
-  inputTokens?: number;
-  outputTokens?: number;
-  totalTokens?: number;
+  inputTokens?: number | undefined;
+  outputTokens?: number | undefined;
+  totalTokens?: number | undefined;
   /** USD */
-  cost?: number;
+  cost?: number | undefined;
 }
 
 export type PipelineStepName = "transcript" | "input" | "prompt" | "llm-response" | "name";
@@ -74,14 +74,14 @@ export interface PipelineStep {
 
 export interface PipelineResult {
   /** human-readable name, from the model's Name: line when present */
-  name?: string;
+  name?: string | undefined;
   summary: string;
   /** shaped no-tools input that was fed to the summarizer */
   input: string;
   sessionId: string;
-  agent?: string;
+  agent?: string | undefined;
   messageCount: number;
   /** usage/cost of the summarization call itself */
-  usage?: LlmUsage;
+  usage?: LlmUsage | undefined;
   steps: PipelineStep[];
 }

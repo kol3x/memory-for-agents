@@ -32,7 +32,7 @@ import { runTriage } from "../triage/triage.js";
 export const NODE_MIN = "22.13";
 
 export function nodeMeetsMinimum(version = process.versions.node): boolean {
-  const [major, minor] = version.split(".").map(Number);
+  const [major = 0, minor = 0] = version.split(".").map(Number);
   if (major >= 24) return true;
   if (major === 22) return minor >= 13;
   if (major === 23) return minor >= 4;
@@ -74,7 +74,7 @@ export function readRegistry(file = registryPath()): string[] {
     return readFileSync(file, "utf-8")
       .split("\n")
       .filter((l) => l.trim())
-      .map((l) => l.split("\t")[0]);
+      .map((l) => l.split("\t")[0] ?? "");
   } catch {
     return [];
   }

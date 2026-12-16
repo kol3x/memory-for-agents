@@ -2,7 +2,7 @@ import { describe, expect, it, beforeAll } from "vitest";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync, rmSync, readdirSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync, rmSync } from "node:fs";
 import { runBackfill, summarizeSession } from "../src/triage/backfill.js";
 import { updateRepoMemory } from "../src/repo/repo.js";
 import type { DiscoveredSession } from "../src/triage/discovery.js";
@@ -89,10 +89,10 @@ describe("runBackfill", () => {
       expect(result.historyCount).toBe(1);
       expect(result.history?.fresh).toBe(1);
       expect(result.history?.entries).toHaveLength(1);
-      expect(result.history?.entries[0].key).toBe("pi:h2");
-      expect(result.history?.entries[0].sha).toMatch(/^[0-9a-f]{12}$/);
-      expect(result.history?.entries[0].body).toBeTruthy();
-      expect(result.history?.entries[0].cost).toBeGreaterThan(0);
+      expect(result.history?.entries[0]!.key).toBe("pi:h2");
+      expect(result.history?.entries[0]!.sha).toMatch(/^[0-9a-f]{12}$/);
+      expect(result.history?.entries[0]!.body).toBeTruthy();
+      expect(result.history?.entries[0]!.cost).toBeGreaterThan(0);
       expect(existsSync(join(dir, ".memory", "sessions", "1-test-session.md"))).toBe(true);
       expect(existsSync(join(dir, ".memory", "sessions", "2-test-session.md"))).toBe(false);
       // no shaped inputs at all (input files are debug-mode only)
@@ -140,8 +140,8 @@ describe("runBackfill", () => {
       expect(second.llmCostUsd).toBe(0);
       expect(second.llmCostUsd).toBeLessThan(costAfterFirst || 1);
       // the ledger entry survives with its recorded digest cost
-      expect(second.history?.entries[0].cost).toBe(first.history!.entries[0].cost);
-      expect(second.history?.entries[0].body).toBeUndefined();
+      expect(second.history?.entries[0]!.cost).toBe(first.history!.entries[0]!.cost);
+      expect(second.history?.entries[0]!.body).toBeUndefined();
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -164,7 +164,7 @@ describe("runBackfill", () => {
     expect(files[2]).toMatch(/^3-/);
 
     // frontmatter + cost rounding
-    const md = readFileSync(join(cwd, ".memory", "sessions", files[0]), "utf-8");
+    const md = readFileSync(join(cwd, ".memory", "sessions", files[0]!), "utf-8");
     expect(md).toContain("session: a");
     expect(md).toContain("session_cost_usd: 0.5");
     // shaped inputs are debug-only — never written in normal backfill runs

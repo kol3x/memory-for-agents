@@ -81,10 +81,10 @@ describe("openrouter client", () => {
     });
     await expect(client({ system: "s", user: "u" })).rejects.toThrow(/500/);
 
-    const body = JSON.parse(calls[0].init.body as string);
+    const body = JSON.parse(calls[0]!.init.body as string);
     expect(body.model).toBe("m");
     expect(body.messages[0].role).toBe("system");
     expect(body.messages[1].content).toBe("u");
-    expect((calls[0].init.headers as Record<string, string>).Authorization).toBe("Bearer k");
+    expect((calls[0]!.init.headers as Record<string, string>).Authorization).toBe("Bearer k");
   });
 });

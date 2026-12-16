@@ -24,13 +24,13 @@ export interface SessionRef {
   hash: string;
   /** cost_usd as written in the session summary (rounded to 2 decimals);
    *  undefined marks a legacy entry predating per-session costs */
-  cost?: number;
+  cost?: number | undefined;
 }
 
 export interface RepoMemory {
   body: string;
   /** updated timestamp from the frontmatter (used for shim staleness) */
-  updated?: string;
+  updated?: string | undefined;
   /** index → session reference at last incorporation */
   sessions: Map<number, SessionRef>;
   /** sum of the incorporated sessions' session_cost_usd */
@@ -55,7 +55,7 @@ export function readRepoMemory(cwd: string): RepoMemory | null {
   const m = content.match(/^---\n([\s\S]*?)\n---\n?([\s\S]*)$/);
   if (!m)
     return { body: content.trim(), sessions: new Map(), costUsd: 0, history: new Map() };
-  const fm = m[1];
+  const fm = m[1] ?? "";
   const updatedLine = fm.match(/^updated: (.+)$/m)?.[1];
   const sessionsLine = fm.match(/^sessions: (.+)$/m)?.[1];
   const costLine = fm.match(/^sessions_cost_usd: (.+)$/m)?.[1];
@@ -65,7 +65,7 @@ export function readRepoMemory(cwd: string): RepoMemory | null {
       const e = entry.match(/^\s*(\d+):([0-9a-f]+)(?::(\d+(?:\.\d+)?))?\s*$/);
       if (e)
         sessions.set(Number(e[1]), {
-          hash: e[2],
+          hash: e[2]!, // regex-matched group
           cost: e[3] === undefined ? undefined : Number(e[3]),
         });
     }
@@ -77,11 +77,11 @@ export function readRepoMemory(cwd: string): RepoMemory | null {
   if (historyLine) {
     for (const entry of historyLine.split(",")) {
       const e = entry.match(/^\s*(.+):([0-9a-f]+):(\d+(?:\.\d+)?)\s*$/);
-      if (e) history.set(e[1].trim(), { hash: e[2], cost: Number(e[3]) });
+      if (e) history.set(e[1]!.trim(), { hash: e[2]!, cost: Number(e[3]) }); // regex-matched groups
     }
   }
   return {
-    body: m[2].trim(),
+    body: m[2]!.trim(), // regex-matched group
     updated: updatedLine,
     sessions,
     costUsd: costLine ? Number(costLine) || 0 : 0,
@@ -127,12 +127,12 @@ export interface HistoryEntry {
   /** cost of the digest call */
   cost: number;
   /** digest text — present only for newly/changed entries (LLM output) */
-  body?: string;
+  body?: string | undefined;
 }
 
 export interface RepoPromptInput {
   /** previous repo memory body, if one exists */
-  existingBody?: string;
+  existingBody?: string | undefined;
   /** bodies of not-yet-incorporated session summaries */
   sessions: string[];
   /** indices of sessions removed from memory — their content must be dropped */
@@ -178,7 +178,7 @@ export function renderRepoMemory(
     updated: string;
     sessions: [number, SessionRef][];
     sessions_cost_usd: number;
-    history?: [string, SessionRef][];
+    history?: [string, SessionRef][] | undefined;
   },
   body: string,
 ): string {
@@ -227,7 +227,7 @@ export interface RepoUpdateResult {
 export async function updateRepoMemory(opts: {
   cwd: string;
   llm: LlmClient;
-  history?: { entries: HistoryEntry[] };
+  history?: { entries: HistoryEntry[] } | undefined;
 }): Promise<RepoUpdateResult | null> {
   const existing = readRepoMemory(opts.cwd);
   const all = collectSessionBodies(opts.cwd);

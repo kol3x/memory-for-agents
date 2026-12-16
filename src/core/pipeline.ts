@@ -17,9 +17,9 @@ import { shapeInput } from "./input.js";
 export interface RunOptions {
   llm: LlmClient;
   /** update-mode: incorporate into an existing summary instead of starting fresh */
-  existingSummary?: string;
+  existingSummary?: string | undefined;
   /** incremental update: shape only messages from this index on (tail of a still-live session) */
-  from?: number;
+  from?: number | undefined;
   debug?: boolean;
 }
 
@@ -73,5 +73,5 @@ export async function runPipeline(
 export function extractName(text: string): { name?: string; summary: string } {
   const m = text.match(/^Name:\s*(.+?)\s*(\n|$)/);
   if (!m) return { summary: text.trim() };
-  return { name: m[1].trim(), summary: text.slice(m[0].length).trim() };
+  return { name: m[1]!.trim(), summary: text.slice(m[0].length).trim() }; // regex-matched group
 }

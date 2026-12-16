@@ -12,7 +12,7 @@ export const DEFAULT_SYSTEM_INSTRUCTION =
 
 export interface PromptInput {
   /** previously generated summary, if updating */
-  existingSummary?: string;
+  existingSummary?: string | undefined;
   /** shaped transcript text from input.ts */
   messages: string;
 }
@@ -42,7 +42,7 @@ export function buildPrompt(input: PromptInput): { system: string; user: string 
 
 export interface LlmResponse {
   text: string;
-  usage?: LlmUsage;
+  usage?: LlmUsage | undefined;
 }
 
 export type LlmClient = (opts: { system: string; user: string }) => Promise<LlmResponse>;

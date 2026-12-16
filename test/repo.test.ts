@@ -7,7 +7,6 @@ import {
   readRepoMemory,
   buildRepoPrompt,
   hashSession,
-  type RepoUpdateResult,
 } from "../src/repo/repo.js";
 import type { LlmResponse } from "../src/core/summarizer.js";
 
@@ -51,8 +50,8 @@ describe("repo memory update", () => {
 
     expect(result?.included.map((s) => s.index)).toEqual([1, 2]);
     expect(calls).toHaveLength(1);
-    expect(calls[0].user).toContain("Built the session summary layer.");
-    expect(calls[0].user).toContain("Added the repo memory layer.");
+    expect(calls[0]!.user).toContain("Built the session summary layer.");
+    expect(calls[0]!.user).toContain("Added the repo memory layer.");
 
     const md = readFileSync(join(cwd, ".memory", "repo.md"), "utf-8");
     expect(md).toMatch(/sessions: 1:[0-9a-f]{8}:0.22, 2:[0-9a-f]{8}:0.08/);
@@ -78,10 +77,10 @@ describe("repo memory update", () => {
     const result = await updateRepoMemory({ cwd, llm });
 
     expect(result?.included.map((s) => s.index)).toEqual([2, 3]);
-    expect(calls[0].user).toContain("Memory v1.");
-    expect(calls[0].user).toContain("REGENERATED");
-    expect(calls[0].user).toContain("New session about auto-loading.");
-    expect(calls[0].user).not.toContain("old session 2\n"); // unchanged session not sent
+    expect(calls[0]!.user).toContain("Memory v1.");
+    expect(calls[0]!.user).toContain("REGENERATED");
+    expect(calls[0]!.user).toContain("New session about auto-loading.");
+    expect(calls[0]!.user).not.toContain("old session 2\n"); // unchanged session not sent
 
     const memory = readRepoMemory(cwd);
     expect(memory?.costUsd).toBe(0.42); // 0.22 + 0.15 (replaced) + 0.05
@@ -107,8 +106,8 @@ describe("repo memory update", () => {
     sessionFile(cwd, 1, "first", "Just the body.");
     const calls: { system: string; user: string }[] = [];
     await updateRepoMemory({ cwd, llm: fakeLlm(["x"], calls) });
-    expect(calls[0].user).not.toContain("session: s-1");
-    expect(calls[0].user).not.toContain("cost_usd");
+    expect(calls[0]!.user).not.toContain("session: s-1");
+    expect(calls[0]!.user).not.toContain("cost_usd");
   });
 
   it("tracks content hashes — same index, new content is unprocessed", async () => {
@@ -120,7 +119,7 @@ describe("repo memory update", () => {
     const calls: { system: string; user: string }[] = [];
     const result = await updateRepoMemory({ cwd, llm: fakeLlm(["M2"], calls) });
     expect(result?.included.map((s) => s.index)).toEqual([1]);
-    expect(calls[0].user).toContain("v2 content");
+    expect(calls[0]!.user).toContain("v2 content");
 
     const memory = readRepoMemory(cwd);
     expect(memory?.costUsd).toBe(0.3); // replaced, not accumulated
@@ -160,8 +159,8 @@ describe("repo memory update", () => {
 
     expect(result?.dropped).toEqual([2]);
     expect(calls).toHaveLength(1);
-    expect(calls[0].user).toContain("Session 2 was removed from memory");
-    expect(calls[0].user).toContain("Memory with both.");
+    expect(calls[0]!.user).toContain("Session 2 was removed from memory");
+    expect(calls[0]!.user).toContain("Memory with both.");
     const memory = readRepoMemory(cwd);
     expect(memory?.sessions.has(2)).toBe(false);
     expect(memory?.costUsd).toBe(0.22); // 2's cost left the total
@@ -208,8 +207,8 @@ describe("ephemeral history bake (per-session ledger)", () => {
     });
 
     expect(result?.historyBaked).toBe(true);
-    expect(calls[0].user).toContain("Pre-install work: built the exporter.");
-    expect(calls[0].user).toMatch(/not stored as files/);
+    expect(calls[0]!.user).toContain("Pre-install work: built the exporter.");
+    expect(calls[0]!.user).toMatch(/not stored as files/);
 
     const md = readFileSync(join(cwd, ".memory", "repo.md"), "utf-8");
     expect(md).toContain("history: 1:1.23");
@@ -267,8 +266,8 @@ describe("ephemeral history bake (per-session ledger)", () => {
       },
     });
     expect(result?.historyBaked).toBe(true);
-    expect(calls[0].user).toContain("New digest with more detail.");
-    expect(calls[0].user).not.toContain("Old digest.");
+    expect(calls[0]!.user).toContain("New digest with more detail.");
+    expect(calls[0]!.user).not.toContain("Old digest.");
     const md = readFileSync(join(cwd, ".memory", "repo.md"), "utf-8");
     expect(md).toContain("history: 1:0.9");
     expect(md).toContain("history_sessions: pi:s1:d1d2d3d4:0.9");
@@ -293,8 +292,8 @@ describe("ephemeral history bake (per-session ledger)", () => {
         ],
       },
     });
-    expect(calls[0].user).toContain("Second digest.");
-    expect(calls[0].user).not.toContain("First digest.");
+    expect(calls[0]!.user).toContain("Second digest.");
+    expect(calls[0]!.user).not.toContain("First digest.");
     const md = readFileSync(join(cwd, ".memory", "repo.md"), "utf-8");
     expect(md).toContain("history: 2:0.8");
     expect(md).toMatch(/history_sessions: pi:s1:a1a1a1a1:0.5, pi:s2:b2b2b2b2:0.3/);
@@ -314,7 +313,7 @@ describe("ephemeral history bake (per-session ledger)", () => {
       history: { entries: [] },
     });
     expect(result?.historyBaked).toBe(true);
-    expect(calls[0].user).toContain("no longer part of the memory");
+    expect(calls[0]!.user).toContain("no longer part of the memory");
     const md = readFileSync(join(cwd, ".memory", "repo.md"), "utf-8");
     expect(md).not.toContain("history:");
     expect(md).not.toContain("Historical digest.");
@@ -333,7 +332,7 @@ describe("ephemeral history bake (per-session ledger)", () => {
     const calls: { system: string; user: string }[] = [];
     const result = await updateRepoMemory({ cwd, llm: fakeLlm(["Memory v2."], calls) });
     expect(result?.dropped).toEqual([1]);
-    expect(calls[0].user).not.toContain("Historical digest.");
+    expect(calls[0]!.user).not.toContain("Historical digest.");
     const md = readFileSync(join(cwd, ".memory", "repo.md"), "utf-8");
     expect(md).toContain("history: 1:0.5");
     expect(md).toContain("sessions_cost_usd: 0.5"); // 0 ledger + 0.5 history

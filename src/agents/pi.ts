@@ -64,12 +64,12 @@ export function parsePiSession(jsonl: string): NormalizedTranscript {
   // chains run through custom_message/model_change nodes), messages are
   // normalized in pass 2
   interface MsgEntry {
-    id?: string;
-    parentId?: string | null;
+    id?: string | undefined;
+    parentId?: string | null | undefined;
     message: RawMessage;
   }
   const msgEntries: MsgEntry[] = [];
-  const entries: { id: string; parentId?: string | null }[] = [];
+  const entries: { id: string; parentId?: string | null | undefined }[] = [];
   for (const line of lines) {
     let entry: RawEntry;
     try {

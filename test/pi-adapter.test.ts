@@ -24,7 +24,7 @@ describe("pi adapter", () => {
   });
 
   it("maps assistant tool calls and thinking", () => {
-    const a = t.messages[1];
+    const a = t.messages[1]!;
     expect(a.toolCalls).toHaveLength(2);
     expect(a.toolCalls?.[0]).toEqual({
       id: "call_a",
@@ -36,13 +36,13 @@ describe("pi adapter", () => {
   });
 
   it("maps tool results with error flag", () => {
-    const r = t.messages[2];
+    const r = t.messages[2]!;
     expect(r.toolName).toBe("bash");
     expect(r.toolCallId).toBe("call_a");
     expect(r.toolError).toBe(false);
     expect(r.toolOutput).toContain("server.ts");
 
-    const err = t.messages[7];
+    const err = t.messages[7]!;
     expect(err.toolError).toBe(true);
     expect(err.toolOutput).toContain("tests failed");
   });

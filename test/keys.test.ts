@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
-import { mkdtempSync, writeFileSync, chmodSync, statSync, existsSync, rmSync } from "node:fs";
+import { mkdtempSync, writeFileSync, chmodSync, statSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { keyFilePath, readStoredKey, storeKey, resolveApiKey, readStoredModel, DEFAULT_MODEL } from "../src/install/keys.js";
 

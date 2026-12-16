@@ -124,8 +124,8 @@ describe("gitHistory", () => {
       run("commit", "-q", "-m", "second");
       const hist = gitHistory(dir);
       expect(hist.length).toBe(2);
-      expect(hist[0].files).toEqual(["b.txt"]); // newest first
-      expect(hist[1].files).toEqual(["a.txt"]);
+      expect(hist[0]!.files).toEqual(["b.txt"]); // newest first
+      expect(hist[1]!.files).toEqual(["a.txt"]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

@@ -9,8 +9,6 @@ import type { NormalizedMessage } from "./types.js";
  * the summary describes the conversation that actually happened.
  */
 
-const DEFAULT_TOOL_OUTPUT_MAX_CHARS = 2000;
-
 export interface ShapeOptions {
   toolOutputMaxChars?: number;
 }
@@ -23,7 +21,7 @@ export interface ShapeOptions {
  */
 export function shapeInput(
   transcript: { messages: NormalizedMessage[] },
-  opts: ShapeOptions & { from?: number } = {},
+  opts: ShapeOptions & { from?: number | undefined } = {},
 ): string {
   void opts; // truncation reserved for future, tool outputs never render
   const from = opts.from !== undefined && opts.from > 0 && opts.from < transcript.messages.length ? opts.from : 0;

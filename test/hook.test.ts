@@ -1,4 +1,4 @@
-import { describe, expect, it, beforeEach, afterEach } from "vitest";
+import { describe, expect, it, afterEach } from "vitest";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
@@ -261,7 +261,7 @@ describe("runHook", () => {
     s.load().messages.push({ role: "user", timestamp: Date.now(), text: "also do Z" });
     const res = await runHook(r, { sessions: [s], llm: fakeLlm });
     expect(res.summarized).toHaveLength(1);
-    expect(res.summarized[0].index).toBe(1); // same file, not a fork
+    expect(res.summarized[0]!.index).toBe(1); // same file, not a fork
     expect(existsSync(join(r, ".memory", "sessions", "2-test-session.md"))).toBe(false);
     expect(sh(["rev-list", "--count", "HEAD"], r)).toBe("4");
   });

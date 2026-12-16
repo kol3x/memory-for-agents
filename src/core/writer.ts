@@ -16,15 +16,15 @@ export interface Frontmatter {
   session: string;
   name: string;
   index: number;
-  date?: string;
-  agent?: string;
-  model?: string;
+  date?: string | undefined;
+  agent?: string | undefined;
+  model?: string | undefined;
   /** the agent session's own spend, rounded up to 2 decimals */
   session_cost_usd: number;
   /** fingerprint of the source transcript the summary was generated from */
-  source_sha?: string;
+  source_sha?: string | undefined;
   /** how many transcript messages the summary covers — update runs shape only the tail */
-  source_messages?: number;
+  source_messages?: number | undefined;
 }
 
 export function sessionsDir(cwd: string): string {
@@ -72,9 +72,9 @@ export interface ExistingSummary {
   index: number;
   name: string;
   /** fingerprint of the transcript the existing summary was generated from */
-  sourceSha?: string;
+  sourceSha?: string | undefined;
   /** messages covered by the existing summary (incremental tail updates) */
-  sourceMessages?: number;
+  sourceMessages?: number | undefined;
   /** full file content (frontmatter + body) — update-mode context */
   content: string;
 }
@@ -101,7 +101,7 @@ export function findExistingSummary(cwd: string, sessionId: string): ExistingSum
       return {
         path,
         index: fm ? Number(fm[1]) : 0,
-        name: fm ? fm[2] : file.replace(/\.md$/, ""),
+        name: fm?.[2] ?? file.replace(/\.md$/, ""),
         sourceSha: content.match(/^source_sha: (\w+)$/m)?.[1],
         sourceMessages: content.match(/^source_messages: (\d+)$/m)?.[1]
           ? Number(content.match(/^source_messages: (\d+)$/m)![1])
@@ -214,9 +214,9 @@ export interface SummaryArtifacts {
   /** already slugged */
   name: string;
   index: number;
-  date?: string;
-  agent?: string;
-  model?: string;
+  date?: string | undefined;
+  agent?: string | undefined;
+  model?: string | undefined;
   /** the agent session's own spend, rounded up to 2 decimals */
   sessionCostUsd: number;
   /** shaped no-tools input (pipeline) */
@@ -224,17 +224,17 @@ export interface SummaryArtifacts {
   /** summary body (pipeline) */
   summary: string;
   /** see Frontmatter.source_sha — defaults to the transcript's current fingerprint */
-  sourceSha?: string;
+  sourceSha?: string | undefined;
   /** see Frontmatter.source_messages — set on every fresh write */
-  sourceMessages?: number;
+  sourceMessages?: number | undefined;
   /** debug mode: also write the paired shaped-input file */
-  debug?: boolean;
+  debug?: boolean | undefined;
 }
 
 export interface WrittenSummary {
   file: string;
   /** set only in debug mode */
-  inputFile?: string;
+  inputFile?: string | undefined;
   gitignore: "created" | "updated" | "unchanged";
 }
 

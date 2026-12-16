@@ -48,14 +48,14 @@ interface SessionRow {
 
 export interface OpencodeSessionRef {
   id: string;
-  title?: string;
+  title?: string | undefined;
   slug: string;
   directory: string;
   startedAt: string;
   updatedAt: string;
-  model?: string;
+  model?: string | undefined;
   /** opencode agent mode, e.g. "build" | "plan" */
-  mode?: string;
+  mode?: string | undefined;
   spend: SessionSpend;
 }
 
@@ -80,17 +80,6 @@ interface MessageData {
   time?: { created?: number; completed?: number };
 }
 
-interface TextPart {
-  type: "text";
-  text?: string;
-}
-interface ToolPart {
-  type: "tool";
-  tool?: string;
-  callID?: string;
-  state?: { status?: string; input?: unknown };
-}
-
 const DEFAULT_DB = join(homedir(), ".local/share/opencode", "opencode.db");
 
 function openDb(dbPath = DEFAULT_DB): DatabaseSyncType {
@@ -103,20 +92,6 @@ function openDb(dbPath = DEFAULT_DB): DatabaseSyncType {
 
 /** thrown when the opencode store is absent — callers treat as zero sessions */
 export class DbMissing extends Error {}
-
-function withDb<T>(fn: (db: DatabaseSyncType) => T): T | null {
-  try {
-    const db = openDb();
-    try {
-      return fn(db);
-    } finally {
-      db.close();
-    }
-  } catch (err) {
-    if (err instanceof DbMissing) return null;
-    throw err;
-  }
-}
 
 /** Find the opencode project row for a repo root, or null. */
 export function opencodeProjectId(dbPath = DEFAULT_DB, repoPath = process.cwd()): string | null {

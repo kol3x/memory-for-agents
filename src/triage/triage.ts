@@ -38,9 +38,9 @@ export interface TriageScorecard {
   /** opaque id — the key in decisions.tsv (refs may contain private paths) */
   sessionId: string;
   agent: string;
-  date?: string;
-  model?: string;
-  title?: string;
+  date?: string | undefined;
+  model?: string | undefined;
+  title?: string | undefined;
   totalTokens: number;
   costUsd: number;
   userMsgs: number;
@@ -145,7 +145,7 @@ function contentTargetsAllOutside(command: string, repoRoot: string): boolean {
 function redirectOutsideRepo(command: string, repoRoot: string): boolean {
   const m = command.match(/(?:^|[^0-9&(])>{1,2}\s*([^\s|;&]+)/);
   if (!m) return false;
-  const target = m[1].replace(/^["']|["']$/g, "");
+  const target = m[1]!.replace(/^["']|["']$/g, "");
   if (!target.startsWith("/")) return false; // relative → assume in-repo
   const rel = relative(resolve(repoRoot), target);
   return rel.startsWith("..") || rel === "";
@@ -442,7 +442,7 @@ export function readInstallMarker(repoPath: string): number | null {
   try {
     const m = readFileSync(decisionsPath0(repoPath), "utf-8").match(/^# installed: (.+)$/m);
     if (m) {
-      const ts = Date.parse(m[1].trim());
+      const ts = Date.parse(m[1]!.trim());
       if (Number.isFinite(ts)) return ts;
     }
   } catch {
@@ -518,7 +518,7 @@ export function renderDecisionRows(rows: DecisionRow[], installedMs?: number): s
   return lines.join("\n") + "\n";
 }
 
-export function renderDecisions(cards: TriageScorecard[], installedMs?: number): string {
+export function renderDecisions(cards: TriageScorecard[]): string {
   return renderDecisionRows(
     cards.map((c) => ({
       key: `${c.agent}:${c.sessionId}`,

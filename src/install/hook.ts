@@ -60,7 +60,7 @@ export const MEMORY_TRAILER = "Memory-Update: post-commit";
 
 export interface HookOptions {
   /** absent → no summarizing, no commit (decisions ledger still refreshes) */
-  llm?: LlmClient;
+  llm?: LlmClient | undefined;
   /** override session discovery (tests) */
   sessions?: DiscoveredSession[];
   /** plan only — write nothing */

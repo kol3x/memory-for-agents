@@ -24,13 +24,13 @@ export interface DiscoveredSession {
   /** opaque session id — matches frontmatter/decisions.tsv without loading */
   sessionId: string;
   agent: "pi" | "opencode";
-  startedAt?: string;
-  updatedAt?: string;
-  model?: string;
+  startedAt?: string | undefined;
+  updatedAt?: string | undefined;
+  model?: string | undefined;
   /** opencode title, when available */
-  title?: string;
+  title?: string | undefined;
   /** session-level spend, when the store provides it (opencode does) */
-  spend?: NormalizedTranscript["spend"];
+  spend?: NormalizedTranscript["spend"] | undefined;
   load: () => NormalizedTranscript;
 }
 
@@ -54,7 +54,7 @@ function discoverPi(repoPath: string): DiscoveredSession[] {
     let sessionId = "";
     let startedAt: string | undefined;
     try {
-      const header = readFileSync(path, "utf-8").split("\n", 1)[0];
+      const header = readFileSync(path, "utf-8").split("\n", 1)[0] ?? "";
       const parsed = JSON.parse(header) as { id?: string; timestamp?: string };
       sessionId = parsed.id ?? "";
       startedAt = parsed.timestamp;

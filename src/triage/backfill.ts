@@ -35,7 +35,7 @@ export interface BackfillOptions {
   llm: LlmClient;
   concurrency?: number;
   /** process at most N sessions (pilot runs) */
-  limit?: number;
+  limit?: number | undefined;
   /** per-session destination; default "summary" for everything */
   route?: (session: DiscoveredSession) => BackfillRoute;
   /** progress callback per completed session */
@@ -73,7 +73,7 @@ export interface BackfillResult {
   failed: number;
   gitignore: "created" | "updated" | "unchanged";
   /** present when any session was routed to the ephemeral history bake */
-  history?: HistoryBake;
+  history?: HistoryBake | undefined;
 }
 
 export interface SummarizedSession {
@@ -83,7 +83,7 @@ export interface SummarizedSession {
   /** summary file (repo-relative path via `file`) */
   file: string;
   /** shaped-input file, only in debug mode */
-  inputFile?: string;
+  inputFile?: string | undefined;
   /** cost of the summarization call */
   costUsd: number;
 }
@@ -97,7 +97,7 @@ export interface SummarizedSession {
 export async function summarizeSession(
   session: DiscoveredSession,
   cwd: string,
-  opts: { llm: LlmClient; existingSummary?: string; index?: number },
+  opts: { llm: LlmClient; existingSummary?: string | undefined; index?: number | undefined },
 ): Promise<SummarizedSession> {
   const transcript = session.load();
   const existing = findExistingSummary(cwd, session.sessionId);
@@ -150,8 +150,9 @@ async function pool<T, R>(
   async function worker() {
     while (next < items.length) {
       const i = next++;
+      const item = items[i]!; // i < items.length guarantees presence
       try {
-        results[i] = { status: "fulfilled", value: await fn(items[i]) };
+        results[i] = { status: "fulfilled", value: await fn(item) };
       } catch (err) {
         results[i] = { status: "rejected", reason: err };
       }
@@ -229,9 +230,8 @@ export async function runBackfill(
     }),
   ]);
 
-  for (let i = 0; i < summaryResults.length; i++) {
-    const r = summaryResults[i];
-    const session = limited[i];
+  for (const [i, r] of summaryResults.entries()) {
+    const session = limited[i]!; // pool preserves order and length
     if (r.status === "fulfilled") {
       outcomes.push(r.value);
       opts.onResult?.(r.value);
@@ -251,14 +251,13 @@ export async function runBackfill(
     session: DiscoveredSession;
     key: string;
     sha: string;
-    body?: string;
+    body?: string | undefined;
     cost: number;
     startedAt: string;
     unchanged: boolean;
   }[] = [];
-  for (let i = 0; i < historyResults.length; i++) {
-    const r = historyResults[i];
-    const session = history[i];
+  for (const [i, r] of historyResults.entries()) {
+    const session = history[i]!; // pool preserves order and length
     if (r.status === "fulfilled") {
       historyDone.push(r.value);
       const o: BackfillOutcome = {

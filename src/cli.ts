@@ -86,7 +86,7 @@ function parseArgs(argv: string[]) {
     else if (a === "--purge") purge = true;
     else if (a === "--set-key") setKey = argv[++i] ?? "";
     else if (a === "--agents") agents = (argv[++i] ?? "").split(",").map((s) => s.trim()).filter(Boolean);
-    else positional.push(a);
+    else if (a !== undefined) positional.push(a);
   }
   return { positional, debug, existing, repo, syncAgentsFlag, triage, backfill, dryRun, concurrency, limit, decisions, all, hook, init, uninstall, purge, setKey, agents };
 }
