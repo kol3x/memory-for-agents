@@ -1,10 +1,10 @@
 ---
-updated: 2026-12-16T13:34:31.754Z
-sessions: 1:c9d6e608:0.22, 2:b39851fe:0.14, 3:bf995c30:0.03, 4:5ec09145:0.85, 5:2cac95cd:1.05, 6:5e3b2455:0.31, 7:dcedbe27:0.11, 9:2422fb4d:0.39, 10:8ec84d02:0.12, 11:ad2f77a0:0.09
-sessions_cost_usd: 3.31
+updated: 2026-12-16T13:39:27.767Z
+sessions: 1:c9d6e608:0.22, 2:b39851fe:0.14, 3:bf995c30:0.03, 4:5ec09145:0.85, 5:2cac95cd:1.05, 6:5e3b2455:0.31, 7:dcedbe27:0.11, 9:2422fb4d:0.39, 10:8ec84d02:0.12, 11:9b3f14d9:0.1
+sessions_cost_usd: 3.32
 ---
 
-Existing repository memory: Memory layer for AI agents (local-first POC). TypeScript, fetch-only HTTP. Session summaries + repo-wide memory, automatic memory commits. 137 tests green (integration tests use a fake LLM client). npm publish (repo public from day 1); global npm install is the primary path, users run `--init` per repo. Works with pi now, more agents later via adapters.
+Memory layer for AI agents (local-first POC). TypeScript, fetch-only HTTP. Session summaries + repo-wide memory, automatic memory commits. 137 tests green (integration tests use a fake LLM client). npm publish (repo public from day 1); global npm install is the primary path, users run `--init` per repo. Works with pi now, more agents later via adapters.
 
 Scope framing: new repos save memory on commit (automatic hook); existing repos get deterministic triage of all past sessions into save/skip before summarizing, gated by an install cutoff (pre-cutoff history held back by default; `--all` restores). Net new-user flow: zero historical summaries to review on day one.
 
@@ -61,7 +61,7 @@ Agent-memory sync:
 - CLI: `--sync-agents [--agents claude]`, standalone and LLM-free; auto-chains at the end of every session-summary run and `--repo`, inside the non-fatal try/catch; all writes content-compared — unchanged state is a true no-op.
 
 Codebase conventions:
-- src/ restructured into cli/core/agents/triage/install/repo directories; tests split (writer.test.ts extracted) with agent-agnostic transcript-literal fixtures replacing agent-specific parsing in pipeline/writer tests; strict tsconfig committed separately (knip skipped — strict rules surface unused vars).
+- src/ restructured into cli/core/agents/triage/install/repo directories; tests split (writer.test.ts extracted) with agent-agnostic transcript-literal fixtures (test/helpers.ts) replacing agent-specific parsing in pipeline/writer tests; strict tsconfig committed separately (knip skipped — strict rules surface unused vars; surfaced dead code was removed in the strict-fix pass).
 - All strict-rule typecheck errors fixed — src and tests typecheck clean (optional props declared `| undefined`, indexed access guarded). vitest doesn't typecheck; run typecheck separately. tsc leaves stale output files — clean dist/ after file moves.
 - Typed `PipelineStepName` union (not string); fake-LLM stub takes an opts object; misleading "transcript never leaves the machine" comment fixed; tests check actual values (cwd value, `?.content`) rather than key presence; overly unit-testy tests dropped.
 - Manual triage pin corrections: fix the row to the tab-separated 4th-column pin format; re-triage after fixing the redirect heuristic confirms machine and manual verdicts agree (pin stays verbatim, harmless).
@@ -73,4 +73,5 @@ Pending:
 - Deferred by user: full Claude Code session support (needs a subscription account); engines-floor verification on a real install.
 - Package not yet published to the npm registry; optional tweak: purge confirmation on uninstall.
 - Re-run `--init` in this repo to re-point its own hook at the universal target.
+- Implement test/ mirroring of src/ — decided over co-locating tests next to source (rejected: needs build-config exclusions, little gain since the package ships only dist). Shared test/fixtures/ dir + core/agents/triage/install/repo subdirs matching src (test/helpers.ts already exists); file moves + import-path updates only, no build-config changes (build tsconfig compiles src only); single verified-green commit.
 - Unpushed commits (retraction/redirect-fix, restructure, strict-tsconfig + typecheck-fix work) — pushing is user's call.

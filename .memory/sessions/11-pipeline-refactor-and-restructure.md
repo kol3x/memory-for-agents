@@ -5,9 +5,9 @@ index: 11
 date: 2026-12-16T13:12:02.186Z
 agent: pi
 model: z-ai/glm-5.3-flash
-session_cost_usd: 0.09
-source_sha: 60277d03d679
-source_messages: 169
+session_cost_usd: 0.1
+source_sha: 525b81b97a93
+source_messages: 179
 ---
 
 The user reviewed the codebase (pipeline.ts, pipeline.test.ts, types.ts) and shared detailed feedback:
@@ -29,10 +29,12 @@ User decisions:
 Work completed:
 - Strict tsconfig committed separately.
 - Typed `PipelineStepName` union (`"transcript" | "input" | "prompt" | "llm-response" | "name"`), comment fix, stub signature change, and cwd value check applied.
-- Test split done: writer.test.ts extracted (markdown writer, indexing, `roundCostUp`), with a new test/helpers.ts containing an agent-agnostic transcript literal so pipeline/writer tests no longer touch the pi adapter; assertions updated to `agent: "test"`.
-- Full restructure into cli/core/agents/triage/install/repo directories with import updates. Two package-root resolution sites (install/hook.ts, install/init.ts) needed a path fix after moving one level deeper; fixed and verified. dist/ was cleaned and rebuilt since tsc doesn't remove stale flat files. Tests (137/137) and build verified green.
-- Strict tsconfig rules surfaced ~134 pre-existing typecheck errors (tests unaffected since vitest doesn't typecheck), dominated by `exactOptionalPropertyTypes` (optional props built with explicit `undefined`) and `noUncheckedIndexedAccess` (bare array index access); most mechanical, a few in backfill.ts needing real guards on `PromiseSettledResult` indexing.
+- Test split: writer.test.ts extracted (markdown writer, indexing, `roundCostUp`), with a new test/helpers.ts holding an agent-agnostic transcript literal so pipeline/writer tests no longer touch the pi adapter; assertions updated to `agent: "test"`. The rest of test/ remains flat.
+- Full restructure into cli/core/agents/triage/install/repo directories with import updates. Two package-root resolution sites (install/hook.ts, install/init.ts) needed a path fix after moving one level deeper; fixed and verified. dist/ cleaned and rebuilt since tsc doesn't remove stale flat files. Tests (137/137) and build verified green.
+- Strict tsconfig rules surfaced ~134 pre-existing typecheck errors (tests unaffected since vitest doesn't typecheck), dominated by `exactOptionalPropertyTypes` (optional props built with explicit `undefined`) and `noUncheckedIndexedAccess` (bare array index access).
 
 User decision: "fix the errors surfaced by ts."
 
-The assistant fixed all typecheck errors file by file (data interfaces getting `| undefined` on optional props, plus real guards where needed; one batch of repo.ts edits was rolled back and reapplied atomically). Typecheck went from 134 errors to 0 across src and tests. Final commit made after full test run and build confirmed no regressions — everything green.
+All 134 errors fixed in a single commit (net −29 lines): typecheck is now 0 across src and tests, with 137/137 tests, build, and CLI verified green. Approach: optional props on the data interfaces now carry explicit `| undefined` (the `exactOptionalPropertyTypes` bulk); real guards where invariants allowed — iterating settled results via `entries()` instead of indexing (backfill.ts), fallback defaults, pushing only defined positionals; commented non-null assertions only where presence is guaranteed (loop bounds, regex-matched groups in repo.ts, test fixture indices). One batch of repo.ts edits was rolled back and reapplied atomically. The stricter flags also exposed genuine dead code, removed in the same pass: unused interfaces and a helper in the opencode adapter, an unread `renderDecisions` parameter in triage.ts, an unused constant in input.ts, and unused test imports.
+
+Test organization: the user asked whether the remaining flat test/ files should be organized too, or whether tests should live alongside the source in a single tree. The assistant proposed (A) mirroring the src split inside test/ — test/helpers.ts, a shared test/fixtures/ dir, and core/agents/triage/install/repo subdirectories matching src, done via file moves and import-path updates with no build-config changes (the build tsconfig compiles src only) — over (B) co-locating tests next to source, which would require build-config exclusions for test files and a home for test-only helpers/fixtures, with little practical gain since the package ships only dist. User decision: "go with a" — mirror the src structure inside test/, as a single verified-green commit (implementation pending).
