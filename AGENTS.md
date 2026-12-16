@@ -4,7 +4,7 @@
 
 - Never hand-edit `.memory/` contents (summaries, repo.md, inputs) — the memory tooling (`src/cli.ts`) is solely responsible for creating and updating them. If a summary is wrong, regenerate it via the CLI (with corrected inputs/prompt), don't patch files.
 
-<!-- memory-for-agents:begin (generated from .memory/repo.md — do not edit; updated: 2026-12-11T14:10:23.670Z) -->
+<!-- memory-for-agents:begin (generated from .memory/repo.md — do not edit; updated: 2026-12-16T13:29:30.129Z) -->
 Rule: commit code first, memory follows — the post-commit hook generates the memory commits.
 
 Existing repository memory: Memory layer for AI agents (local-first POC). TypeScript, fetch-only HTTP. Session summaries + repo-wide memory, automatic memory commits. 137 tests green (integration tests use a fake LLM client). npm publish (repo public from day 1); global npm install is the primary path, users run `--init` per repo. Works with pi now, more agents later via adapters.
@@ -26,7 +26,7 @@ Automatic memory commits (post-commit hook):
 - Staleness: summary frontmatter records the summarized-message count; live sessions update incrementally — only the new tail is shaped (full fallback if the transcript shrank). `--hook` is the idempotent manual catch-up.
 - Session selection reuses decisions.tsv triage (deterministic, git-evidence-based, no LLM); verdicts re-evaluated each commit; the tool decides, no manual ignore list; the day-one setup session default-skips. Manual-override rows are pinned — the pin must be the tab-separated 4th column (`manual` inside the reason text doesn't pin; re-triage silently reverts to the machine verdict); pins are kept verbatim even when machine and manual verdicts agree. A pinned skip auto-retracts: deletes and stages the summary (guarded for untracked/missing files); machine (unpinned) skips never retract since their verdicts recompute each run; dry runs report "would retract" and delete nothing; commit messages mention retractions. The deletion is what triggers the repo.md drop.
 - Hook stages only files it wrote; AGENTS.md staged only when outside-block content matches HEAD. decisions.tsv commits only alongside memory updates.
-- Known failure mode: a client wait-timeout can kill the hook mid-run (seen live 5×; one hit mid-drop and the rerun caught up cleanly) — `--hook` is the idempotent catch-up; sentinel-suppress the hook deliberately so memory fires only after the last commit of a logical series.
+- Known failure mode: a client wait-timeout can kill the hook mid-run (seen live 6×; one hit mid-drop and the rerun caught up cleanly) — `--hook` is the idempotent catch-up; sentinel-suppress the hook deliberately so memory fires only after the last commit of a logical series.
 
 Session-summary layer:
 - Pipeline: pi JSONL adapter → normalized transcript → input shaper → summarizer (pawmc-style prompt, OpenRouter, fetch-only) → markdown writer; `--debug` dumps every step.
@@ -63,10 +63,18 @@ Agent-memory sync:
 - Agents must not touch AGENTS.md beyond the managed block; only the block is refreshed by sync.
 - CLI: `--sync-agents [--agents claude]`, standalone and LLM-free; auto-chains at the end of every session-summary run and `--repo`, inside the non-fatal try/catch; all writes content-compared — unchanged state is a true no-op.
 
-Rules: memory is tool-owned — never hand-edit `.memory/`, regenerate via the CLI. Commit code first, memory follows. Commit in logical steps, each verified to compile independently (stash rest → typecheck → commit → unstash); sentinel-suppress the hook on intermediate commits so memory fires only after the last. Never reintroduce tools-in. PR push/open is manual; never amend already-pushed commits — fix on a branch + PR, force-push with lease.
+Codebase conventions:
+- src/ restructured into cli/core/agents/triage/install/repo directories; tests split (writer.test.ts extracted) with agent-agnostic transcript-literal fixtures replacing agent-specific parsing in pipeline/writer tests; strict tsconfig committed separately (knip skipped — strict rules surface unused vars; ~135 pre-existing typecheck errors from the stricter rules remain, tests unaffected since vitest doesn't typecheck).
+- Typed `PipelineStepName` union (not string); fake-LLM stub takes an opts object; misleading "transcript never leaves the machine" comment fixed; tests check actual values (cwd value, `?.content`) rather than key presence; overly unit-testy tests dropped.
+- Manual triage pin corrections: fix the row to the tab-separated 4th-column pin format; re-triage after fixing the redirect heuristic confirms machine and manual verdicts agree (pin stays verbatim, harmless).
+- Commit in logical steps, each verified to compile independently (stash rest → typecheck → commit → unstash); sentinel-suppress the hook on intermediate commits so memory fires only after the last.
+
+Rules: memory is tool-owned — never hand-edit `.memory/`, regenerate via the CLI. Commit code first, memory follows. Never reintroduce tools-in. PR push/open is manual; never amend already-pushed commits — fix on a branch + PR, force-push with lease.
 
 Pending:
 - Deferred by user: full Claude Code session support (needs a subscription account); engines-floor verification on a real install.
 - Package not yet published to the npm registry; optional tweak: purge confirmation on uninstall.
+- ~135 pre-existing typecheck errors from the stricter tsconfig (to be proposed as follow-up).
 - Re-run `--init` in this repo to re-point its own hook at the universal target.
+- Unpushed commits from the retraction/redirect-fix and restructure work — pushing is user's call.
 <!-- memory-for-agents:end -->
