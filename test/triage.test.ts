@@ -3,10 +3,10 @@ import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { mkdtempSync, writeFileSync, readFileSync, mkdirSync, rmSync } from "node:fs";
-import { bashMutationKind, classifyTool, extractEditPaths, gitHistory, scorecard, ensureInstallMarker, readInstallMarker, installMarkerPath, mergeDecisions } from "../src/triage.js";
-import type { GitCommit } from "../src/triage.js";
-import type { DiscoveredSession } from "../src/discovery.js";
-import type { NormalizedTranscript } from "../src/types.js";
+import { bashMutationKind, classifyTool, extractEditPaths, gitHistory, scorecard, ensureInstallMarker, readInstallMarker, installMarkerPath, mergeDecisions } from "../src/triage/triage.js";
+import type { GitCommit } from "../src/triage/triage.js";
+import type { DiscoveredSession } from "../src/triage/discovery.js";
+import type { NormalizedTranscript } from "../src/core/types.js";
 
 const REPO = "/repo";
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parsePiSession } from "../src/adapters/pi.js";
+import { parsePiSession } from "../src/agents/pi.js";
 
 /** build a pi jsonl with a session-tree branch */
 function jsonl(entries: object[]): string {

@@ -1,9 +1,9 @@
 import { readdirSync, readFileSync, existsSync, writeFileSync, mkdirSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { join, dirname } from "node:path";
-import type { LlmClient } from "./summarizer.js";
-import { DEFAULT_SYSTEM_INSTRUCTION } from "./summarizer.js";
-import { sessionsDir } from "./writer.js";
+import type { LlmClient } from "../core/summarizer.js";
+import { DEFAULT_SYSTEM_INSTRUCTION } from "../core/summarizer.js";
+import { sessionsDir } from "../core/writer.js";
 
 /**
  * Repo-layer memory: one file (<cwd>/.memory/repo.md) summarizing all session

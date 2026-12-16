@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { parsePiSession } from "../src/adapters/pi.js";
-import { shapeInput } from "../src/input.js";
+import { parsePiSession } from "../src/agents/pi.js";
+import { shapeInput } from "../src/core/input.js";
 
 const fixture = readFileSync(join(__dirname, "fixtures", "pi-session.jsonl"), "utf-8");
 const transcript = parsePiSession(fixture);

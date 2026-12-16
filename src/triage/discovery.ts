@@ -1,14 +1,14 @@
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { readdirSync, readFileSync } from "node:fs";
-import type { NormalizedTranscript } from "./types.js";
-import { parsePiSession } from "./adapters/pi.js";
+import type { NormalizedTranscript } from "../core/types.js";
+import { parsePiSession } from "../agents/pi.js";
 import {
   type OpencodeSessionRef,
   opencodeProjectId,
   opencodeSessions,
   loadOpencodeTranscript,
-} from "./adapters/opencode.js";
+} from "../agents/opencode.js";
 
 /**
  * Session discovery across agents. A repo may have sessions from several

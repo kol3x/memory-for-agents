@@ -10,9 +10,9 @@ import {
   readRegistry,
   uninstallRepos,
   runInit,
-} from "../src/init.js";
-import { installHook } from "../src/hook.js";
-import { storeKey } from "../src/keys.js";
+} from "../src/install/init.js";
+import { installHook } from "../src/install/hook.js";
+import { storeKey } from "../src/install/keys.js";
 
 const sh = (args: string[], cwd: string) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf-8" }).trim();
 

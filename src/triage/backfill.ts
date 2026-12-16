@@ -1,6 +1,6 @@
-import type { LlmClient } from "./summarizer.js";
-import { runPipeline } from "./pipeline.js";
-import { slugify, sessionName } from "./naming.js";
+import type { LlmClient } from "../core/summarizer.js";
+import { runPipeline } from "../core/pipeline.js";
+import { slugify, sessionName } from "../core/naming.js";
 import {
   ensureGitignore,
   roundCostUp,
@@ -9,8 +9,8 @@ import {
   nextIndex,
   sourceFingerprint,
   stripFrontmatter,
-} from "./writer.js";
-import { readRepoMemory, type HistoryEntry } from "./repo.js";
+} from "../core/writer.js";
+import { readRepoMemory, type HistoryEntry } from "../repo/repo.js";
 import type { DiscoveredSession } from "./discovery.js";
 
 /**

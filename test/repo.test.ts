@@ -8,8 +8,8 @@ import {
   buildRepoPrompt,
   hashSession,
   type RepoUpdateResult,
-} from "../src/repo.js";
-import type { LlmResponse } from "../src/summarizer.js";
+} from "../src/repo/repo.js";
+import type { LlmResponse } from "../src/core/summarizer.js";
 
 function fakeLlm(responses: string[], calls: { system: string; user: string }[] = []): any {
   let i = 0;

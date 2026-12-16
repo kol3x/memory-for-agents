@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { readRepoMemory } from "./repo.js";
+import { readRepoMemory } from "../repo/repo.js";
 
 /**
  * Agent entry-point sync: makes the repo-layer memory load automatically into

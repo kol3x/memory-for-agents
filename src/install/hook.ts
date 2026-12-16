@@ -2,8 +2,8 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync, chmodSync, unlinkSync } from "node:fs";
 import { join, relative, isAbsolute } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { LlmClient } from "./summarizer.js";
-import { discoverSessions, type DiscoveredSession } from "./discovery.js";
+import type { LlmClient } from "../core/summarizer.js";
+import { discoverSessions, type DiscoveredSession } from "../triage/discovery.js";
 import {
   runTriage,
   mergeDecisions,
@@ -12,17 +12,17 @@ import {
   ensureInstallMarker,
   readInstallMarker,
   type DecisionRow,
-} from "./triage.js";
-import { summarizeSession } from "./backfill.js";
-import { updateRepoMemory, repoMemoryPath, readRepoMemory } from "./repo.js";
-import { syncAgents, stripBlock, AGENT_SHIMS, type SyncAgentsResult } from "./agents.js";
+} from "../triage/triage.js";
+import { summarizeSession } from "../triage/backfill.js";
+import { updateRepoMemory, repoMemoryPath, readRepoMemory } from "../repo/repo.js";
+import { syncAgents, stripBlock, AGENT_SHIMS, type SyncAgentsResult } from "../agents/agents.js";
 import {
   ensureGitignore,
   findExistingSummary,
   sessionsDir,
   sourceFingerprint,
   stripGitignoreBlock,
-} from "./writer.js";
+} from "../core/writer.js";
 
 /**
  * Post-commit memory update — the automation seam. A git hook is the one
@@ -214,7 +214,7 @@ export const HOOK_FILE = "post-commit";
 
 /** Absolute path of the tool's own checkout (this module's parent). */
 export function toolDir(): string {
-  return fileURLToPath(new URL("..", import.meta.url));
+  return fileURLToPath(new URL("../..", import.meta.url));
 }
 
 function shQuote(s: string): string {

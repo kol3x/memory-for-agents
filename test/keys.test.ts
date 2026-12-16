@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { mkdtempSync, writeFileSync, chmodSync, statSync, existsSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { keyFilePath, readStoredKey, storeKey, resolveApiKey, readStoredModel, DEFAULT_MODEL } from "../src/keys.js";
+import { keyFilePath, readStoredKey, storeKey, resolveApiKey, readStoredModel, DEFAULT_MODEL } from "../src/install/keys.js";
 
 let dir: string;
 const fresh = () => {

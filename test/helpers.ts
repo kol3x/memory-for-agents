@@ -1,4 +1,4 @@
-import type { NormalizedTranscript } from "../src/types.js";
+import type { NormalizedTranscript } from "../src/core/types.js";
 
 /**
  * Agent-agnostic transcript for pipeline/writer tests. Built as a literal —

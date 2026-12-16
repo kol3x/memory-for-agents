@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { join, resolve, isAbsolute, relative } from "node:path";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import type { NormalizedTranscript } from "./types.js";
+import type { NormalizedTranscript } from "../core/types.js";
 import type { DiscoveredSession } from "./discovery.js";
 
 /**

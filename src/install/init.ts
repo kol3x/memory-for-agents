@@ -5,9 +5,9 @@ import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { resolveApiKey, storeKey, keyFilePath, readHidden } from "./keys.js";
 import { installHook, HOOK_DIR, HOOK_FILE } from "./hook.js";
-import { discoverSessions } from "./discovery.js";
-import { readInstallMarker } from "./triage.js";
-import { runTriage } from "./triage.js";
+import { discoverSessions } from "../triage/discovery.js";
+import { readInstallMarker } from "../triage/triage.js";
+import { runTriage } from "../triage/triage.js";
 
 /**
  * `--init`: first-time setup in a target repo.
@@ -51,7 +51,7 @@ export function registryPath(): string {
 
 /** True when the CLI runs from an ephemeral npx cache (not a stable install). */
 export function isEphemeralRuntime(): boolean {
-  const dir = fileURLToPath(new URL("..", import.meta.url));
+  const dir = fileURLToPath(new URL("../..", import.meta.url));
   return dir.includes("/_npx/") || dir.includes(`${sep}_npx${sep}`);
 }
 

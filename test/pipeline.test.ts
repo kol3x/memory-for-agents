@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { runPipeline } from "../src/pipeline.js";
+import { runPipeline } from "../src/core/pipeline.js";
 import { makeTranscript } from "./helpers.js";
 
 const stubLlm = async (opts: { system: string; user: string }) => ({

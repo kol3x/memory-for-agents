@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { readFileSync, mkdtempSync, writeFileSync, existsSync, readdirSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
-import { runPipeline } from "../src/pipeline.js";
+import { runPipeline } from "../src/core/pipeline.js";
 import {
   renderMarkdown,
   summaryPath,
@@ -12,7 +12,7 @@ import {
   findExistingSummary,
   nextIndex,
   roundCostUp,
-} from "../src/writer.js";
+} from "../src/core/writer.js";
 import { makeTranscript } from "./helpers.js";
 
 const stubLlm = async (opts: { system: string; user: string }) => ({

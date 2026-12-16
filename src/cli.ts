@@ -1,19 +1,19 @@
 #!/usr/bin/env node
 import { readFileSync, writeFileSync, mkdirSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { parsePiSession } from "./adapters/pi.js";
-import { runPipeline } from "./pipeline.js";
-import { updateRepoMemory } from "./repo.js";
-import { syncAgents } from "./agents.js";
-import { openRouterClient, type LlmClient } from "./summarizer.js";
-import { resolveApiKey, storeKey, keyFilePath, readHidden, readStoredModel } from "./keys.js";
-import { discoverSessions } from "./discovery.js";
-import { runTriage, loadDecisions, loadDecisionRows, mergeDecisions, renderDecisionRows, ensureInstallMarker, readInstallMarker } from "./triage.js";
-import { runBackfill, type BackfillRoute, type HistoryBake } from "./backfill.js";
-import type { DiscoveredSession } from "./discovery.js";
-import { runHook, type HookResult } from "./hook.js";
-import { runInit, uninstallRepos, readRegistry, toolHomeDir } from "./init.js";
-import { sessionName, slugify } from "./naming.js";
+import { parsePiSession } from "./agents/pi.js";
+import { runPipeline } from "./core/pipeline.js";
+import { updateRepoMemory } from "./repo/repo.js";
+import { syncAgents } from "./agents/agents.js";
+import { openRouterClient, type LlmClient } from "./core/summarizer.js";
+import { resolveApiKey, storeKey, keyFilePath, readHidden, readStoredModel } from "./install/keys.js";
+import { discoverSessions } from "./triage/discovery.js";
+import { runTriage, loadDecisions, loadDecisionRows, mergeDecisions, renderDecisionRows, ensureInstallMarker, readInstallMarker } from "./triage/triage.js";
+import { runBackfill, type BackfillRoute, type HistoryBake } from "./triage/backfill.js";
+import type { DiscoveredSession } from "./triage/discovery.js";
+import { runHook, type HookResult } from "./install/hook.js";
+import { runInit, uninstallRepos, readRegistry, toolHomeDir } from "./install/init.js";
+import { sessionName, slugify } from "./core/naming.js";
 import {
   debugDir,
   debugFileName,
@@ -24,7 +24,7 @@ import {
   sourceFingerprint,
   stripFrontmatter,
   writeSummaryArtifacts,
-} from "./writer.js";
+} from "./core/writer.js";
 
 /**
  * Usage:

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildPrompt, DEFAULT_SYSTEM_INSTRUCTION, openRouterClient } from "../src/summarizer.js";
+import { buildPrompt, DEFAULT_SYSTEM_INSTRUCTION, openRouterClient } from "../src/core/summarizer.js";
 
 describe("prompt builder", () => {
   const base = { messages: "[user] hi" };

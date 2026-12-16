@@ -2,7 +2,7 @@ import type {
   NormalizedMessage,
   NormalizedTranscript,
   SessionSpend,
-} from "../types.js";
+} from "../core/types.js";
 
 /**
  * Adapter for pi (https://github.com/badlogic/pi-mono) session JSONL files.

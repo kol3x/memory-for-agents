@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { sessionName, slugify } from "../src/naming.js";
-import { parsePiSession } from "../src/adapters/pi.js";
+import { sessionName, slugify } from "../src/core/naming.js";
+import { parsePiSession } from "../src/agents/pi.js";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 

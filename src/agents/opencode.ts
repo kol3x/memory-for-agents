@@ -10,7 +10,7 @@ import type {
   NormalizedMessage,
   NormalizedTranscript,
   SessionSpend,
-} from "../types.js";
+} from "../core/types.js";
 
 /**
  * Adapter for opencode (https://github.com/sst/opencode) sessions.

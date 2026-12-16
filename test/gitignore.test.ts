@@ -2,7 +2,7 @@ import { describe, expect, it, beforeAll } from "vitest";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { mkdtempSync, writeFileSync, readFileSync, existsSync } from "node:fs";
-import { ensureGitignore, LOCAL_ARTIFACTS } from "../src/writer.js";
+import { ensureGitignore, LOCAL_ARTIFACTS } from "../src/core/writer.js";
 
 let cwd: string;
 
