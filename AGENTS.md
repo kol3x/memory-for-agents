@@ -4,7 +4,7 @@
 
 - Never hand-edit `.memory/` contents (summaries, repo.md, inputs) — the memory tooling (`src/cli.ts`) is solely responsible for creating and updating them. If a summary is wrong, regenerate it via the CLI (with corrected inputs/prompt), don't patch files.
 
-<!-- memory-for-agents:begin (generated from .memory/repo.md — do not edit; updated: 2026-12-25T11:02:38.260Z) -->
+<!-- repo-memory:begin (generated from .memory/repo.md — do not edit; updated: 2026-12-25T11:02:38.260Z) -->
 Rule: commit code first, memory follows — the post-commit hook generates the memory commits.
 
 Memory layer for AI agents (local-first POC). TypeScript, fetch-only HTTP. Session summaries + repo-wide memory, automatic memory commits. 135 tests green (integration tests use a fake LLM client). npm publish (repo public from day 1); global npm install is the primary path, users run `init` per repo. Works with pi now, more agents later via adapters.
@@ -80,4 +80,4 @@ Pending:
 - Re-run `init` in this repo to re-point its own hook at the universal target.
 - Unstaged in this repo: deleted `.memory/triage/installed` marker (hook stages only files it wrote); a real `--triage` run resolves it.
 - Unpushed commits on review-and-fixes2: retraction/redirect-fix, restructure + test-mirror, strict-tsconfig + typecheck-fix, init-subcommand + single-session-removal, POC-leftover cleanup — pushing is user's call.
-<!-- memory-for-agents:end -->
+<!-- repo-memory:end -->

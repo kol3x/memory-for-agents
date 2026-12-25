@@ -1,9 +1,27 @@
 {
-  "name": "memory-for-agents",
+  "name": "repo-memory",
   "version": "0.1.0",
+  "description": "Local-first memory layer for AI coding agents — session summaries and a distilled repo-wide repo.md, auto-committed by a post-commit hook.",
+  "license": "MIT",
+  "author": "Nikolai Shcherbinin",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kol3x/repo-memory.git"
+  },
+  "homepage": "https://github.com/kol3x/repo-memory#readme",
+  "bugs": "https://github.com/kol3x/repo-memory/issues",
+  "keywords": [
+    "ai",
+    "agents",
+    "memory",
+    "session-summaries",
+    "llm",
+    "coding-agents",
+    "git-hooks"
+  ],
   "type": "module",
   "bin": {
-    "memory-for-agents": "dist/cli.js"
+    "repo-memory": "dist/cli.js"
   },
   "files": [
     "dist"

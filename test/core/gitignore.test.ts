@@ -37,7 +37,7 @@ describe("ensureGitignore", () => {
     const file = join(dir, ".gitignore");
     writeFileSync(
       file,
-      "keep-me/\n# memory-for-agents:begin (local artifacts — never commit)\n.memory/old/\n# memory-for-agents:end\nkeep-me-too/\n",
+      "keep-me/\n# repo-memory:begin (local artifacts — never commit)\n.memory/old/\n# repo-memory:end\nkeep-me-too/\n",
     );
     expect(ensureGitignore(dir)).toBe("updated");
     const content = readFileSync(file, "utf-8");
@@ -45,7 +45,7 @@ describe("ensureGitignore", () => {
     expect(content).toContain("keep-me-too/");
     expect(content).not.toContain(".memory/old/");
     // exactly one block
-    expect(content.match(/memory-for-agents:begin/g)).toHaveLength(1);
+    expect(content.match(/repo-memory:begin/g)).toHaveLength(1);
   });
 
   it("lists the artifact set we rely on", () => {

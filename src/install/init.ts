@@ -12,7 +12,7 @@ import { runTriage } from "../triage/triage.js";
 /**
  * `init` subcommand: first-time setup in a target repo.
  *
- *   memory-for-agents init [repo-path]
+ *   repo-memory init [repo-path]
  *
  * Steps (all LLM-free — nothing is summarized until the next real commit):
  *   1. node version check (node:sqlite needs 22.13+/23.4+)
@@ -22,7 +22,7 @@ import { runTriage } from "../triage/triage.js";
  *   5. dry-run triage preview — what the next commit would pick up
  *
  * The hook targets the package the CLI runs from, so the primary install path
- * is `npm i -g memory-for-agents` (stable, discoverable, removable). Running
+ * is `npm i -g repo-memory` (stable, discoverable, removable). Running
  * from an ephemeral `npx` cache works but is warned about. Re-running `init`
  * is the upgrade path: it re-points hooks at the current install.
  * `--uninstall` reverses it.
@@ -41,7 +41,7 @@ export function nodeMeetsMinimum(version = process.versions.node): boolean {
 
 /** User-level home for everything the tool owns outside repos. */
 export function toolHomeDir(): string {
-  return join(homedir(), ".memory-for-agents");
+  return join(homedir(), ".repo-memory");
 }
 
 /** Registry of repos init has hooked (one `<path>\t<date>` per line). */
@@ -80,7 +80,7 @@ export function readRegistry(file = registryPath()): string[] {
   }
 }
 
-const HOOK_HEADER = "# memory-for-agents post-commit hook";
+const HOOK_HEADER = "# repo-memory post-commit hook";
 
 export interface UninstallResult {
   /** repos whose core.hooksPath was removed */
@@ -170,7 +170,7 @@ export async function runInit(opts: InitOptions): Promise<void> {
 
   // 3. hook into the target repo — pointing at this running install
   if ((opts.ephemeral ?? isEphemeralRuntime()))
-    log("warning: running from an ephemeral npx cache — for a stable hook path install globally: npm i -g memory-for-agents");
+    log("warning: running from an ephemeral npx cache — for a stable hook path install globally: npm i -g repo-memory");
   const inst = installHook(opts.repoPath);
   log(`.githooks/post-commit ${inst.hook}; core.hooksPath ${inst.hooksPath}`);
   if (inst.installMarker === "created")
@@ -193,9 +193,9 @@ export async function runInit(opts: InitOptions): Promise<void> {
 
   log(
     "done — the next commit in this repo triggers memory automatically. useful commands:\n" +
-      "  memory-for-agents --triage <repo>              review what will be summarized\n" +
-      "  memory-for-agents --backfill <repo> [--all]    summarize history now\n" +
-      "  memory-for-agents --hook                       manual catch-up (idempotent)\n" +
-      "  memory-for-agents --uninstall [repo]           remove the hook",
+      "  repo-memory --triage <repo>              review what will be summarized\n" +
+      "  repo-memory --backfill <repo> [--all]    summarize history now\n" +
+      "  repo-memory --hook                       manual catch-up (idempotent)\n" +
+      "  repo-memory --uninstall [repo]           remove the hook",
   );
 }

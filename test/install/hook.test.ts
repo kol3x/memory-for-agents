@@ -482,7 +482,7 @@ describe("blockOnlyChange", () => {
     writeFileSync(join(r, "AGENTS.md"), "user\n" + renderBlock("old", "t"));
     sh(["add", "AGENTS.md"], r);
     sh(["commit", "-q", "-m", "a"], r);
-    const strip = (c: string) => c.replace(/<!-- memory-for-agents:begin[\s\S]*?end -->\n?/g, "");
+    const strip = (c: string) => c.replace(/<!-- repo-memory:begin[\s\S]*?end -->\n?/g, "");
     writeFileSync(join(r, "AGENTS.md"), "user\n" + renderBlock("new", "t2"));
     expect(blockOnlyChange(r, "AGENTS.md", strip)).toBe(true);
     writeFileSync(join(r, "AGENTS.md"), "user edited\n" + renderBlock("new", "t2"));

@@ -13,8 +13,6 @@ dist/
 *with-tools*
 
 # memory-for-agents:begin (local artifacts — never commit)
-.memory/inputs/
-.memory/debug/
 .githooks/post-commit
 # memory-for-agents:end
 

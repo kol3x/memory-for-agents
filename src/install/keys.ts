@@ -11,8 +11,8 @@ import { stdin as ttyIn, stdout as ttyOut } from "node:process";
  * environment variables set. Instead of requiring them everywhere (or, worse,
  * in a repo), the tool keeps its secrets and settings in the user's home:
  *
- *   ~/.memory-for-agents/openrouter.key   (0600, dir 0700)
- *   ~/.memory-for-agents/model            plain text, optional
+ *   ~/.repo-memory/openrouter.key   (0600, dir 0700)
+ *   ~/.repo-memory/model            plain text, optional
  *
  * Files live outside every repo, so they can never be committed, and their
  * permissions restrict them to the user. No env fallback: the hook's shell is
@@ -20,7 +20,7 @@ import { stdin as ttyIn, stdout as ttyOut } from "node:process";
  */
 
 /** Home-relative directory the tool owns. Never inside a repo. */
-export const KEY_DIR = ".memory-for-agents";
+export const KEY_DIR = ".repo-memory";
 
 /** Default stored-key file. */
 export function keyFilePath(name = "openrouter.key"): string {
