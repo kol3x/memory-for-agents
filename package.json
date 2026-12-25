@@ -1,5 +1,8 @@
 {
-  "name": "repo-memory",
+  "name": "@kol3x/repo-memory",
+  "publishConfig": {
+    "access": "public"
+  },
   "version": "0.1.0",
   "description": "Local-first memory layer for AI coding agents — session summaries and a distilled repo-wide repo.md, auto-committed by a post-commit hook.",
   "license": "MIT",
