@@ -10,7 +10,7 @@ import { readInstallMarker } from "../triage/triage.js";
 import { runTriage } from "../triage/triage.js";
 
 /**
- * `--init`: first-time setup in a target repo.
+ * `init` subcommand: first-time setup in a target repo.
  *
  *   memory-for-agents init [repo-path]
  *
