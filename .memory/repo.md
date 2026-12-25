@@ -1,22 +1,22 @@
 ---
-updated: 2026-12-25T12:59:58.152Z
-sessions: 1:c9d6e608:0.22, 2:b39851fe:0.14, 3:bf995c30:0.03, 4:5ec09145:0.85, 5:2cac95cd:1.05, 6:5e3b2455:0.31, 7:dcedbe27:0.11, 9:2422fb4d:0.39, 10:8ec84d02:0.12, 11:01e60294:0.1, 12:13097e59:0.02, 13:aabe9ea3:0.15, 14:c113e85f:0.1
+updated: 2026-12-25T13:37:09.658Z
+sessions: 1:c9d6e608:0.22, 2:b39851fe:0.14, 3:bf995c30:0.03, 4:5ec09145:0.85, 5:2cac95cd:1.05, 6:5e3b2455:0.31, 7:dcedbe27:0.11, 9:2422fb4d:0.39, 10:8ec84d02:0.12, 11:01e60294:0.1, 12:13097e59:0.02, 13:aabe9ea3:0.15, 14:8158f42d:0.1
 sessions_cost_usd: 3.59
 ---
 
-Memory layer for AI agents (local-first POC). TypeScript, fetch-only HTTP, zero runtime dependencies. Session summaries + repo-wide memory, automatic memory commits. 135 tests green (integration tests use a fake LLM client). npm publish (repo public from day 1); global npm install is the primary path, users run `init` per repo. Works with pi now, more agents later via adapters.
+Existing repository memory: Memory layer for AI agents (local-first POC). TypeScript, fetch-only HTTP, zero runtime dependencies. Session summaries + repo-wide memory, automatic memory commits. 135 tests green (integration tests use a fake LLM client). npm publish (repo public from day 1); global npm install is the primary path, users run `init` per repo. Works with pi now, more agents later via adapters.
 
 Scope framing: new repos save memory on commit (automatic hook); existing repos get deterministic triage of all past sessions into save/skip before summarizing, gated by an install cutoff (pre-cutoff history held back by default; `--all` restores). Net new-user flow: zero historical summaries to review on day one.
 
 Install & distribution:
 - Package named `repo-memory` (`memory-for-agents` was taken on npm); GitHub repo renamed to match — the remote resolves at the new name. Name applied to package.json name/bin plus metadata (description, repository, homepage, bugs, keywords, author), hook env var, and user-level config dir (existing config incl. stored key migrated). Legacy old-name marker recognition retained so existing managed blocks/.gitignore entries migrate on next sync/init. MIT license (LICENSE file, package.json field, README section). README updated for the new name.
-- Release prep committed: `CHANGELOG.md` for v0.1.0, visible on the repo page — grounded claims only (validated backfill numbers, real limitations); internal details (rename history, marker-migration shims, npm-name squatter story, pending publish workflow) deliberately omitted. Known-limitations bullets double as candidate first issues.
+- Release notes for v0.1.0: grounded claims only (validated backfill numbers, real limitations); internal details (rename history, marker-migration shims, npm-name squatter story, pending publish workflow) deliberately omitted; known-limitations bullets double as candidate first issues. Releases-only approach: the committed CHANGELOG.md was removed via rebase (history was unpushed, so the rewrite was clean; interleaved memory commits replayed) — notes live in a scratch file outside the repo, including user-directed fixes (verified Node 22.13.0 floor; corrected upgrade wording). All release-prep commits pushed to main.
 - npm publish over clone-only / git-URL / single binary / curl|sh. Publishing deferred by the user; no `npm login` on this machine; mechanism undecided (GitHub Actions workflow with an npm token secret, or publishing from another trusted machine). npx-from-git works meanwhile.
 - `init` is a real subcommand (replaced the `--init` flag): node version check, key prompt, hook install, registry, dry-run triage preview; `--uninstall` with optional full purge; warns when running from an ephemeral npx cache.
 - Global npm install is primary; the generated hook targets the package of the running CLI (self-copy install removed). User repos change only hook config + memory artifacts.
 - 0.x upgrade semantics: `init` fetches nothing — the generated hook points at the installed package, so `npm i -g repo-memory@latest` makes hooks run the new version automatically; re-running `init` only regenerates local artifacts (hook format, marker renames, gitignore blocks).
 - No dev/setup modes: setup script, tsx runtime, memory npm scripts all removed; package.json keeps only test/typecheck/build; one universal bin entry; manual catch-up via `--hook`. Ships built `dist/`.
-- Node floor verified in a disposable sandbox at the engines lower bound (22.13.0): `node:sqlite` loads unflagged (standard ExperimentalWarning on stderr is the only noise), typecheck passes, 135/135 tests pass, packed tarball global-installs cleanly with no EBADENGINE, installed bin runs end-to-end. This system itself was untouched.
+- Node floor verified in a disposable sandbox at the engines lower bound (22.13.0; no Docker available — official Node tarball in a sandbox, zero footprint on this system): `node:sqlite` loads unflagged (standard ExperimentalWarning on stderr is the only noise), typecheck passes, 135/135 tests pass, packed tarball global-installs cleanly with no EBADENGINE, installed bin runs end-to-end. Smoke-test item closed. This system itself was untouched.
 - The generated hook script is never committed — kept in the managed gitignore block; re-run init to re-point hooks after package updates.
 - Keyfile-only auth: no env vars remain. 0600 key file in a user-level config dir outside any repo; model config also lives in a user-level plain-text file. Hidden no-echo TTY prompt (piped stdin works; passing the key as an argument discouraged). An expired key fails cleanly — nothing written, retryable.
 
@@ -75,8 +75,8 @@ Codebase conventions:
 Rules: memory is tool-owned — never hand-edit `.memory/`, regenerate via the CLI. Commit code first, memory follows. Never reintroduce tools-in. PR push/open is manual; never amend already-pushed commits — fix on a branch + PR, force-push with lease.
 
 Pending:
-- All release-prep commits are in, working tree clean, ahead of origin/main — user merges/pushes; then the GitHub release page can be created from the changelog (e.g. `gh release create`, which tags remotely without a push) — awaits user go, and must happen after the merge.
-- Publishing deferred by the user; mechanism undecided (GitHub Actions workflow with an npm token secret, or another trusted machine). Package not yet on the registry.
+- v0.1.0 release creation blocked: the session's fine-grained token has read-only Contents access (HTTP 403 on release/tag creation). Awaiting user choice: widen the token to Contents read/write (any session sharing it could then push tags/releases) vs. create the release manually via the web UI using the scratch notes (least-privileged one-off).
+- Publishing deferred by the user ("I'll figure out publishing later"). No `npm login` on this machine; mechanism undecided (GitHub Actions workflow with a dedicated npm token secret — wouldn't need the widened PAT — or publishing from another trusted machine). Package not on the registry.
 - Re-run `init` in this repo after globally installing the renamed build — local hook still points at the dev checkout; config dir already migrated.
 - Disposable Node-22 verification sandbox on disk, deletable at will.
 - Optional tweak: purge confirmation on uninstall.

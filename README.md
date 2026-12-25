@@ -1,8 +1,14 @@
 # repo-memory
 
-Local-first memory layer for your repository. Stores summaries of sessions behind changes on every commit automatically. These summaries are used to generate a more broad repo-level summary, that's also mirrored in AGENTS.md, so it automatically in the agent's context without toolcalls. Zero runtime services and dependencies. Summaries stored in markdown files. LLM works through OpenRouter with zero-data-retention providers only enabled.
+Agent's memory layer for your repository. 
 
-For an example, you can take a look at this repo's .memory/sessions and .memory/repo.md
+- Commits markdown summaries of agentic sessions behind changes on every commit automatically. 
+- Session summaries are used to generate a more broad repo-level summary, that's mirrored in AGENTS.md, so it's automatically loaded into agent's context without toolcalls. 
+- Zero runtime services and dependencies. 
+- LLM works through OpenRouter with zero-data-retention providers only enabled.
+- Any agent can read memory, but updates are only supported for Pi and Opencode sessions currently.
+
+For an example, you can take a look at this repo's `.memory/sessions` and `.memory/repo.md`
 
 ## Install
 
