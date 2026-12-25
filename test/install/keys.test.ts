@@ -67,9 +67,9 @@ describe("keys", () => {
         env: { ...process.env, HOME: h },
         encoding: "utf-8",
       });
-      const stored = readStoredKey(join(h, ".memory-for-agents", "openrouter.key"));
+      const stored = readStoredKey(join(h, ".repo-memory", "openrouter.key"));
       expect(stored).toBe("sk-piped-456");
-      expect(statSync(join(h, ".memory-for-agents", "openrouter.key")).mode & 0o777).toBe(0o600);
+      expect(statSync(join(h, ".repo-memory", "openrouter.key")).mode & 0o777).toBe(0o600);
     } finally {
       rmSync(h, { recursive: true, force: true });
     }

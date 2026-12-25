@@ -76,7 +76,7 @@ describe("agent entry-point sync", () => {
     result = syncAgents(cwd, ["claude"]);
     expect(result?.shimsCreated).toEqual(["claude"]);
     const claude = readFileSync(join(cwd, "CLAUDE.md"), "utf-8");
-    expect(claude).toContain("memory-for-agents:shim agent=claude");
+    expect(claude).toContain("repo-memory:shim agent=claude");
     expect(claude).toContain("@.memory/repo.md");
 
     // gemini is not a target — an unknown --agents id is simply ignored

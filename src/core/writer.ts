@@ -144,13 +144,14 @@ export const LOCAL_ARTIFACTS = [
   ".githooks/post-commit", // generated hook script — embeds local machine paths
 ];
 
-const GITIGNORE_BEGIN = "# memory-for-agents:begin (local artifacts — never commit)";
-const GITIGNORE_END = "# memory-for-agents:end";
+const GITIGNORE_BEGIN = "# repo-memory:begin (local artifacts — never commit)";
+const GITIGNORE_END = "# repo-memory:end";
 const GITIGNORE_BLOCK = [GITIGNORE_BEGIN, ...LOCAL_ARTIFACTS, GITIGNORE_END, ""].join("\n");
-const GITIGNORE_BLOCK_RE = new RegExp(
-  `^${GITIGNORE_BEGIN.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}[\\s\\S]*?^${GITIGNORE_END}[^\\n]*\\n?`,
-  "m",
-);
+// Matches both the current markers and the pre-rename legacy
+// "memory-for-agents:*" markers; replacing a legacy block with the current
+// one is how older installs migrate.
+const GITIGNORE_BLOCK_RE =
+  /^# (?:repo-memory|memory-for-agents):begin \(local artifacts — never commit\)[\s\S]*?^# (?:repo-memory|memory-for-agents):end[^\n]*\n?/m;
 
 /** The .gitignore content outside the managed block (what the user owns). */
 export function stripGitignoreBlock(content: string): string {

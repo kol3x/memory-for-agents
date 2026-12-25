@@ -23,10 +23,14 @@ import { readRepoMemory } from "../repo/repo.js";
  * changed.
  */
 
-export const BLOCK_BEGIN = "<!-- memory-for-agents:begin";
-export const BLOCK_END = "<!-- memory-for-agents:end -->";
+export const BLOCK_BEGIN = "<!-- repo-memory:begin";
+export const BLOCK_END = "<!-- repo-memory:end -->";
 
-const BLOCK_STRIP = /<!-- memory-for-agents:begin[\s\S]*?<!-- memory-for-agents:end -->\n?/g;
+// Strips both the current block markers and the pre-rename legacy
+// "memory-for-agents:*" markers, so repos installed before the rename
+// migrate to the new markers on their next sync.
+const BLOCK_STRIP =
+  /<!-- (?:repo-memory|memory-for-agents):begin[\s\S]*?<!-- (?:repo-memory|memory-for-agents):end -->\n?/g;
 
 /** AGENTS.md content outside the managed block (what the user owns). */
 export function stripBlock(content: string): string {
@@ -47,7 +51,7 @@ export const AGENT_SHIMS: AgentShim[] = [
 ];
 
 const SHIM_MARKER = (id: string) =>
-  `<!-- memory-for-agents:shim agent=${id} (generated — do not edit; delete to remove) -->`;
+  `<!-- repo-memory:shim agent=${id} (generated — do not edit; delete to remove) -->`;
 
 /** Standing rule carried inside every managed block (first line, before the body). */
 export const BLOCK_RULE =
@@ -117,7 +121,7 @@ export function syncAgents(cwd: string, create: string[] = []): SyncAgentsResult
     const content = renderShim(shim, block);
     if (existsSync(path)) {
       const current = readFileSync(path, "utf-8");
-      if (current.startsWith("<!-- memory-for-agents:shim ")) {
+      if (current.startsWith("<!-- repo-memory:shim ") || current.startsWith("<!-- memory-for-agents:shim ")) {
         if (writeIfChanged(path, content)) result.shimsRefreshed.push(shim.id);
       } else {
         result.shimsSkipped.push(shim.id);

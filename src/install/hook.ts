@@ -39,21 +39,21 @@ import {
  *   commit what the tool wrote       (and only that)
  *
  * Guards:
- *   - the hook's own commits carry MEMORY_FOR_AGENTS_HOOK in their env; the
+ *   - the hook's own commits carry REPO_MEMORY_HOOK in their env; the
  *     hook script and this module both exit on it (no recursion)
  *   - rebase / cherry-pick in progress: nothing is committed on a mid-operation HEAD
  *   - mixed-ownership files (AGENTS.md, .gitignore) are staged only when the
  *     change outside the tool's block is nil vs HEAD — user edits in the same
  *     file are never swept into a memory commit
  *   - failures are warnings: the commit already landed; the next commit (or
- *     a manual `memory-for-agents --hook`) catches up
+ *     a manual `repo-memory --hook`) catches up
  *
  * No key (env or the tool's stored keyfile — see keys.ts) → the decisions
  * ledger still refreshes; nothing is summarized or committed.
  */
 
 /** Env marker set on the hook's own commits. */
-export const HOOK_SENTINEL = "MEMORY_FOR_AGENTS_HOOK";
+export const HOOK_SENTINEL = "REPO_MEMORY_HOOK";
 
 /** Trailer on every memory commit (readable fallback to the sentinel). */
 export const MEMORY_TRAILER = "Memory-Update: post-commit";
@@ -242,7 +242,7 @@ export function renderHookScript(target: HookTarget = resolveTarget()): string {
   const cmd = [target.node, target.entry].map(shQuote).join(" ");
   return [
     "#!/bin/sh",
-    "# memory-for-agents post-commit hook — generated, do not edit (reinstall: `npx memory-for-agents init`).",
+    "# repo-memory post-commit hook — generated, do not edit (reinstall: `npx repo-memory init`).",
     "# Re-triages this repo's agent sessions and commits fresh memory after every commit.",
     "# Skipped: this hook's own commits (sentinel) and in-progress rebase/cherry-pick.",
     `[ -n "$${HOOK_SENTINEL}" ] && exit 0`,
@@ -266,7 +266,7 @@ export interface HookInstall {
  */
 export function installHook(repoPath: string, target: HookTarget = resolveTarget()): HookInstall {
   if (!existsSync(target.entry))
-    throw new Error(`no compiled dist at ${target.entry} — build the package first (\`npm run build\` in a checkout, or install it: npm i -g memory-for-agents)`);
+    throw new Error(`no compiled dist at ${target.entry} — build the package first (\`npm run build\` in a checkout, or install it: npm i -g repo-memory)`);
   const marker = ensureInstallMarker(repoPath);
   const dir = join(repoPath, HOOK_DIR);
   const file = join(dir, HOOK_FILE);
@@ -424,7 +424,7 @@ export async function runHook(repoPath: string, opts: HookOptions = {}): Promise
   if ((result.stale.length > 0 || pendingDrop) && !opts.llm) {
     if (result.stale.length > 0)
       result.notes.push(
-        `${result.stale.length} session(s) need summaries but no API key is stored — run \`memory-for-agents --set-key\` and the next commit (or \`memory-for-agents --hook\`) catches up`,
+        `${result.stale.length} session(s) need summaries but no API key is stored — run \`repo-memory --set-key\` and the next commit (or \`repo-memory --hook\`) catches up`,
       );
     if (result.retracted.length > 0 || pendingDrop)
       result.notes.push(

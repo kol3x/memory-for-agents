@@ -15,22 +15,22 @@ import { ensureGitignore } from "./core/writer.js";
 
 /**
  * Usage:
- *   memory-for-agents init [repo-path]                  (first-time setup: key, hook, registry)
- *   memory-for-agents --repo
- *   memory-for-agents --sync-agents [--agents claude]
- *   memory-for-agents --triage <repo-path> [--all] [--dry-run]
- *   memory-for-agents --backfill <repo-path> [--all] [--concurrency N] [--limit N] [--decisions <file>]
- *   memory-for-agents --hook [repo-path] [--dry-run]    (what the post-commit hook runs;
+ *   repo-memory init [repo-path]                  (first-time setup: key, hook, registry)
+ *   repo-memory --repo
+ *   repo-memory --sync-agents [--agents claude]
+ *   repo-memory --triage <repo-path> [--all] [--dry-run]
+ *   repo-memory --backfill <repo-path> [--all] [--concurrency N] [--limit N] [--decisions <file>]
+ *   repo-memory --hook [repo-path] [--dry-run]    (what the post-commit hook runs;
  *                                                        also the manual idempotent catch-up)
- *   memory-for-agents --uninstall [repo-path] [--purge] (remove the hook; --purge also wipes
- *                                                        ~/.memory-for-agents incl. the key)
- *   memory-for-agents --set-key [key]                   (store the key; bare --set-key gives
+ *   repo-memory --uninstall [repo-path] [--purge] (remove the hook; --purge also wipes
+ *                                                        ~/.repo-memory incl. the key)
+ *   repo-memory --set-key [key]                   (store the key; bare --set-key gives
  *                                                        a hidden prompt — key never in shell
  *                                                        history; piped stdin also works)
  *
- * Key: ~/.memory-for-agents/openrouter.key (0600) — no env fallback; the hook
+ * Key: ~/.repo-memory/openrouter.key (0600) — no env fallback; the hook
  * runs in shells where env vars can't be relied on. Model: optional
- * ~/.memory-for-agents/model, default z-ai/glm-5.3-flash.
+ * ~/.repo-memory/model, default z-ai/glm-5.3-flash.
  * Required for summarizing modes; --sync-agents / --dry-run are LLM-free.
  */
 
@@ -73,7 +73,7 @@ function parseArgs(argv: string[]) {
 
 /** The package bin name, as users invoke it. */
 function binName(): string {
-  return "memory-for-agents";
+  return "repo-memory";
 }
 
 function reportGitignore(state: "created" | "updated" | "unchanged") {
