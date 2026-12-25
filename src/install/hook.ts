@@ -266,7 +266,7 @@ export interface HookInstall {
  */
 export function installHook(repoPath: string, target: HookTarget = resolveTarget()): HookInstall {
   if (!existsSync(target.entry))
-    throw new Error(`no compiled dist at ${target.entry} — build the package first (\`npm run build\` in a checkout, or install it: npm i -g repo-memory)`);
+    throw new Error(`no compiled dist at ${target.entry} — build the package first (\`npm run build\` in a checkout, or install it: npm i -g @kol3x/repo-memory)`);
   const marker = ensureInstallMarker(repoPath);
   const dir = join(repoPath, HOOK_DIR);
   const file = join(dir, HOOK_FILE);

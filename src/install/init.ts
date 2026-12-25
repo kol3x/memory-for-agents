@@ -22,7 +22,7 @@ import { runTriage } from "../triage/triage.js";
  *   5. dry-run triage preview — what the next commit would pick up
  *
  * The hook targets the package the CLI runs from, so the primary install path
- * is `npm i -g repo-memory` (stable, discoverable, removable). Running
+ * is `npm i -g @kol3x/repo-memory` (stable, discoverable, removable). Running
  * from an ephemeral `npx` cache works but is warned about. Re-running `init`
  * is the upgrade path: it re-points hooks at the current install.
  * `--uninstall` reverses it.
@@ -170,7 +170,7 @@ export async function runInit(opts: InitOptions): Promise<void> {
 
   // 3. hook into the target repo — pointing at this running install
   if ((opts.ephemeral ?? isEphemeralRuntime()))
-    log("warning: running from an ephemeral npx cache — for a stable hook path install globally: npm i -g repo-memory");
+    log("warning: running from an ephemeral npx cache — for a stable hook path install globally: npm i -g @kol3x/repo-memory");
   const inst = installHook(opts.repoPath);
   log(`.githooks/post-commit ${inst.hook}; core.hooksPath ${inst.hooksPath}`);
   if (inst.installMarker === "created")

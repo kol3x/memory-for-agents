@@ -13,7 +13,7 @@ For an example, you can take a look at this repo's `.memory/sessions` and `.memo
 ## Install
 
 ```sh
-npm i -g repo-memory    # stable, discoverable, removable via npm
+npm i -g @kol3x/repo-memory    # stable, discoverable, removable via npm
 repo-memory init        # run once, inside any repo you want memory in
 ```
 
@@ -41,7 +41,7 @@ Requires Node `>=22.13` (LTS) or `>=23.4` (`node:sqlite`).
 ```sh
 repo-memory --uninstall             # remove hooks from all installed repos (do this first)
 repo-memory --uninstall --purge     # also delete ~/.repo-memory (key + registry)
-npm rm -g repo-memory               # remove the tool
+npm rm -g @kol3x/repo-memory        # remove the tool
 ```
 
 ## License
