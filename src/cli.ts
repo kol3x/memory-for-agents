@@ -1,8 +1,6 @@
 #!/usr/bin/env node
-import { readFileSync, writeFileSync, mkdirSync, rmSync } from "node:fs";
+import { writeFileSync, mkdirSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { parsePiSession } from "./agents/pi.js";
-import { runPipeline } from "./core/pipeline.js";
 import { updateRepoMemory } from "./repo/repo.js";
 import { syncAgents } from "./agents/agents.js";
 import { openRouterClient, type LlmClient } from "./core/summarizer.js";
@@ -13,29 +11,17 @@ import { runBackfill, type BackfillRoute, type HistoryBake } from "./triage/back
 import type { DiscoveredSession } from "./triage/discovery.js";
 import { runHook, type HookResult } from "./install/hook.js";
 import { runInit, uninstallRepos, readRegistry, toolHomeDir } from "./install/init.js";
-import { sessionName, slugify } from "./core/naming.js";
-import {
-  debugDir,
-  debugFileName,
-  findExistingSummary,
-  nextIndex,
-  roundCostUp,
-  ensureGitignore,
-  sourceFingerprint,
-  stripFrontmatter,
-  writeSummaryArtifacts,
-} from "./core/writer.js";
+import { ensureGitignore } from "./core/writer.js";
 
 /**
  * Usage:
- *   memory-for-agents <session.jsonl> [--debug] [--existing <summary-file>]
+ *   memory-for-agents init [repo-path]                  (first-time setup: key, hook, registry)
  *   memory-for-agents --repo
  *   memory-for-agents --sync-agents [--agents claude]
  *   memory-for-agents --triage <repo-path> [--all] [--dry-run]
  *   memory-for-agents --backfill <repo-path> [--all] [--concurrency N] [--limit N] [--decisions <file>]
  *   memory-for-agents --hook [repo-path] [--dry-run]    (what the post-commit hook runs;
  *                                                        also the manual idempotent catch-up)
- *   memory-for-agents --init [repo-path]                (first-time setup: key, hook, registry)
  *   memory-for-agents --uninstall [repo-path] [--purge] (remove the hook; --purge also wipes
  *                                                        ~/.memory-for-agents incl. the key)
  *   memory-for-agents --set-key [key]                   (store the key; bare --set-key gives
@@ -50,8 +36,6 @@ import {
 
 function parseArgs(argv: string[]) {
   const positional: string[] = [];
-  let debug = false;
-  let existing: string | undefined;
   let repo = false;
   let syncAgentsFlag = false;
   let triage = false;
@@ -62,16 +46,13 @@ function parseArgs(argv: string[]) {
   let decisions: string | undefined;
   let all = false;
   let hook = false;
-  let init = false;
   let uninstall = false;
   let purge = false;
   let setKey: string | undefined;
   let agents: string[] = [];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    if (a === "--debug") debug = true;
-    else if (a === "--existing") existing = argv[++i];
-    else if (a === "--repo") repo = true;
+    if (a === "--repo") repo = true;
     else if (a === "--sync-agents") syncAgentsFlag = true;
     else if (a === "--triage") triage = true;
     else if (a === "--backfill") backfill = true;
@@ -81,14 +62,13 @@ function parseArgs(argv: string[]) {
     else if (a === "--decisions") decisions = argv[++i];
     else if (a === "--all") all = true;
     else if (a === "--hook") hook = true;
-    else if (a === "--init") init = true;
     else if (a === "--uninstall") uninstall = true;
     else if (a === "--purge") purge = true;
     else if (a === "--set-key") setKey = argv[++i] ?? "";
     else if (a === "--agents") agents = (argv[++i] ?? "").split(",").map((s) => s.trim()).filter(Boolean);
     else if (a !== undefined) positional.push(a);
   }
-  return { positional, debug, existing, repo, syncAgentsFlag, triage, backfill, dryRun, concurrency, limit, decisions, all, hook, init, uninstall, purge, setKey, agents };
+  return { positional, repo, syncAgentsFlag, triage, backfill, dryRun, concurrency, limit, decisions, all, hook, uninstall, purge, setKey, agents };
 }
 
 /** The package bin name, as users invoke it. */
@@ -155,7 +135,7 @@ async function chainRepoMemory(
 
 async function main() {
   const args = parseArgs(process.argv.slice(2));
-  const sessionPath = args.positional[0];
+  const firstArg = args.positional[0];
 
   // --set-key: store the key owner-only in the user's home, never in a repo.
   // Bare `--set-key` prompts hidden — the key never lands in shell history
@@ -170,9 +150,9 @@ async function main() {
     return;
   }
 
-  // --init: seamless first-time setup in a repo — LLM-free (key prompt aside)
-  if (args.init) {
-    const repoPath = args.positional[0] ?? process.cwd();
+  // init: first-time setup in a repo — LLM-free (key prompt aside)
+  if (firstArg === "init") {
+    const repoPath = args.positional[1] ?? process.cwd();
     try {
       await runInit({ repoPath });
     } catch (err) {
@@ -226,7 +206,7 @@ async function main() {
 
   // --triage: triage a repo's historical sessions — deterministic, no LLM
   if (args.triage) {
-    const repoPath = sessionPath ?? process.cwd();
+    const repoPath = firstArg ?? process.cwd();
     const sessions = discoverSessions(repoPath);
     console.log(`discovered ${sessions.length} sessions in ${repoPath}`);
     // dry run writes nothing — an absent marker is previewed at now
@@ -271,7 +251,7 @@ async function main() {
 
   // --backfill: summarize sessions triage marked keep, then one repo update
   if (args.backfill) {
-    const repoPath = sessionPath ?? process.cwd();
+    const repoPath = firstArg ?? process.cwd();
     const apiKey = resolveApiKey();
     if (!apiKey) {
       console.error(`no API key stored — run \`${binName()} --set-key\``);
@@ -374,65 +354,10 @@ async function main() {
     return;
   }
 
-  if (!sessionPath) {
-    console.error(
-      `usage: ${binName()} <session.jsonl> [--debug] [--existing <file>] | --init [repo] | --repo | --sync-agents [--agents claude] | --triage <repo> | --backfill <repo> | --uninstall`,
-    );
-    process.exit(1);
-  }
-
-  const jsonl = readFileSync(sessionPath, "utf-8");
-  const transcript = parsePiSession(jsonl);
-  if (!transcript.sessionId) {
-    console.error("not a pi session file (no session header found)");
-    process.exit(1);
-  }
-
-  let existingSummary: string | undefined;
-  if (args.existing) existingSummary = stripFrontmatter(readFileSync(args.existing, "utf-8"));
-
-  const result = await runPipeline(transcript, { llm, existingSummary, debug: args.debug });
-
-  const cwd = transcript.cwd ?? process.cwd();
-
-  if (args.debug) {
-    const dir = debugDir(cwd, result.sessionId);
-    mkdirSync(dir, { recursive: true });
-    for (const [i, step] of result.steps.entries()) {
-      writeFileSync(`${dir}/${debugFileName(i, step.name)}`, step.content);
-    }
-    console.error(`debug artifacts: ${dir}/`);
-  }
-
-  // reuse index+name if this session already has a summary; else allocate next index
-  const existing = findExistingSummary(cwd, result.sessionId);
-  const name =
-    existing?.name ??
-    (result.name ? slugify(result.name) : sessionName(transcript));
-  const index = existing?.index ?? nextIndex(cwd);
-  const spend = transcript.spend;
-
-  const written = writeSummaryArtifacts(cwd, {
-    sessionId: result.sessionId,
-    name,
-    index,
-    date: transcript.startedAt,
-    agent: transcript.agent,
-    model: transcript.model,
-    sessionCostUsd: spend ? roundCostUp(spend.costUsd) : 0,
-    input: result.input,
-    summary: result.summary,
-    sourceSha: sourceFingerprint(transcript),
-    sourceMessages: transcript.messages.length,
-    debug: args.debug,
-  });
-  reportGitignore(written.gitignore);
-  console.log(written.file);
-  if (written.inputFile) console.log(written.inputFile);
-
-  // keep the repo memory current on every session update — re-incorporates
-  // this (and any other changed) session summary. Non-fatal on failure.
-  await chainRepoMemory(cwd, llm, args.agents);
+  console.error(
+    `usage: ${binName()} init [repo] | --repo | --sync-agents [--agents claude] | --triage <repo> | --backfill <repo> | --hook [repo] | --uninstall [repo] | --set-key`,
+  );
+  process.exit(1);
 }
 
 main().catch((err) => {

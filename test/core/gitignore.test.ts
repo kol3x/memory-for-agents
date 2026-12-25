@@ -29,7 +29,7 @@ describe("ensureGitignore", () => {
     expect(ensureGitignore(dir)).toBe("updated");
     const content = readFileSync(file, "utf-8");
     expect(content.startsWith("node_modules/\n.env\n")).toBe(true);
-    expect(content).toContain(".memory/inputs/");
+    expect(content).toContain(".githooks/post-commit");
   });
 
   it("replaces a stale managed block in place", () => {
@@ -49,8 +49,7 @@ describe("ensureGitignore", () => {
   });
 
   it("lists the artifact set we rely on", () => {
-    expect(LOCAL_ARTIFACTS).toContain(".memory/inputs/");
-    expect(LOCAL_ARTIFACTS).toContain(".memory/debug/");
+    expect(LOCAL_ARTIFACTS).toContain(".githooks/post-commit");
     expect(existsSync(join(cwd, ".gitignore"))).toBe(true);
   });
 });

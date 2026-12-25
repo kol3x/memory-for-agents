@@ -7,26 +7,19 @@ const stubLlm = async (opts: { system: string; user: string }) => ({
 });
 
 describe("pipeline", () => {
-  it("runs end-to-end with stub LLM and records the llm step", async () => {
+  it("runs end-to-end with stub LLM and captures every step", async () => {
     const r = await runPipeline(makeTranscript(), { llm: stubLlm });
     expect(r.name).toBe("session summary layer");
-    expect(r.input).toContain("[user] Add a login endpoint");
     expect(r.summary).toContain("SUMMARY OF INPUT");
     expect(r.summary).not.toMatch(/^Name:/);
     expect(r.sessionId).toBe("test-session-001");
     expect(r.agent).toBe("test");
     expect(r.messageCount).toBe(8);
-    expect(r.steps.map((s) => s.name)).toEqual(["llm-response"]);
-  });
+    expect(r.steps.map((s) => s.name)).toEqual(["input", "prompt", "llm-response"]);
 
-  it("debug mode captures every step", async () => {
-    const r = await runPipeline(makeTranscript(), { llm: stubLlm, debug: true });
-    expect(r.steps.map((s) => s.name)).toEqual([
-      "transcript", "input", "prompt", "llm-response", "name",
-    ]);
-    const step = r.steps.find((s) => s.name === "input");
-    expect(step).toBeDefined();
-    expect(step!.content).not.toContain("[tool result");
-    expect(step!.content).toContain("[user] Yes, go ahead");
+    const inputStep = r.steps.find((s) => s.name === "input");
+    expect(inputStep).toBeDefined();
+    expect(inputStep!.content).not.toContain("[tool result");
+    expect(inputStep!.content).toContain("[user] Yes, go ahead");
   });
 });

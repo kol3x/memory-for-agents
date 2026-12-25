@@ -127,7 +127,7 @@ describe("repo memory update", () => {
 
 
 
-  it("migrates legacy entries without costs by re-incorporating them — even with matching hash", async () => {
+  it("re-incorporates ledger entries without a cost segment — even with matching hash", async () => {
     const cwd = makeRepo();
     sessionFile(cwd, 1, "first", "body", 0.25);
     const hash = hashSession(readFileSync(join(cwd, ".memory", "sessions", "1-first.md"), "utf-8"));
@@ -138,7 +138,7 @@ describe("repo memory update", () => {
     const calls: { system: string; user: string }[] = [];
     const result = await updateRepoMemory({ cwd, llm: fakeLlm(["New memory."], calls) });
 
-    expect(result?.included.map((s) => s.index)).toEqual([1]); // no recorded cost → re-incorporate
+    expect(result?.included.map((s) => s.index)).toEqual([1]); // unparseable ledger entry → re-incorporate
     const memory = readRepoMemory(cwd);
     expect(memory?.costUsd).toBe(0.25); // ledger rebuilt from session costs
     expect(memory?.sessions.get(1)?.cost).toBe(0.25);
