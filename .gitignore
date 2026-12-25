@@ -12,9 +12,9 @@ dist/
 # tools-in summaries are a privacy liability; if one ever exists, never track it
 *with-tools*
 
-# memory-for-agents:begin (local artifacts — never commit)
+# repo-memory:begin (local artifacts — never commit)
 .githooks/post-commit
-# memory-for-agents:end
+# repo-memory:end
 
 # private product docs live outside the repo, linked locally
 /product-docs
