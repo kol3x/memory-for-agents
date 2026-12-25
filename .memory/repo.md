@@ -1,6 +1,6 @@
 ---
-updated: 2026-12-25T11:33:10.990Z
-sessions: 1:c9d6e608:0.22, 2:b39851fe:0.14, 3:bf995c30:0.03, 4:5ec09145:0.85, 5:2cac95cd:1.05, 6:5e3b2455:0.31, 7:dcedbe27:0.11, 9:2422fb4d:0.39, 10:8ec84d02:0.12, 11:01e60294:0.1, 12:13097e59:0.02, 13:aabe9ea3:0.15, 14:d16c4af7:0.07
+updated: 2026-12-25T11:33:50.974Z
+sessions: 1:c9d6e608:0.22, 2:b39851fe:0.14, 3:bf995c30:0.03, 4:5ec09145:0.85, 5:2cac95cd:1.05, 6:5e3b2455:0.31, 7:dcedbe27:0.11, 9:2422fb4d:0.39, 10:8ec84d02:0.12, 11:01e60294:0.1, 12:13097e59:0.02, 13:aabe9ea3:0.15, 14:b8901bc1:0.07
 sessions_cost_usd: 3.56
 ---
 
@@ -9,7 +9,7 @@ Memory layer for AI agents (local-first POC). TypeScript, fetch-only HTTP, zero 
 Scope framing: new repos save memory on commit (automatic hook); existing repos get deterministic triage of all past sessions into save/skip before summarizing, gated by an install cutoff (pre-cutoff history held back by default; `--all` restores). Net new-user flow: zero historical summaries to review on day one.
 
 Install & distribution:
-- Package renamed to `repo-memory` (`memory-for-agents` was taken on npm); GitHub repo renamed to match. Name applied to package.json name/bin plus filled-in metadata (description, repository, homepage, bugs, keywords, author), all source/test references, the hook env var, and the user-level config dir (existing config incl. stored key migrated). Legacy old-name marker recognition retained so existing managed blocks/.gitignore entries migrate on next sync/init. MIT license added (LICENSE file, package.json field, README section).
+- Package renamed to `repo-memory` (`memory-for-agents` was taken on npm); GitHub repo renamed to match — the remote now resolves at the new name. Name applied to package.json name/bin plus filled-in metadata (description, repository, homepage, bugs, keywords, author), all source/test references, the hook env var, and the user-level config dir (existing config incl. stored key migrated). Legacy old-name marker recognition retained so existing managed blocks/.gitignore entries migrate on next sync/init. MIT license added (LICENSE file, package.json field, README section). README updated for the new name; stale rows for the removed debug/inputs feature deleted (user made additional manual edits).
 - npm publish over clone-only / git-URL / single binary / curl|sh. `init` is a real subcommand (replaced the `--init` flag, matching existing docs/hook text): node version check, key prompt, hook install, registry, dry-run triage preview; `--uninstall` with optional full purge; warns when running from an ephemeral npx cache.
 - Global npm install is primary; the generated hook targets the package of the running CLI (self-copy install removed). User repos change only hook config + memory artifacts.
 - No dev/setup modes: setup script, tsx runtime, memory npm scripts all removed; package.json keeps only test/typecheck/build; one universal bin entry; manual catch-up via `--hook`. Ships built `dist/`; Node range declared via engines for the node:sqlite floor (unconfirmed; verification deferred).
@@ -77,6 +77,6 @@ Pending:
 - Deferred by user: full Claude Code session support (needs a subscription account); smoke-test `engines` on a real Node 22 install.
 - Package not yet published to the npm registry; publish auth must happen off this machine. Optional tweak: purge confirmation on uninstall.
 - Re-run `init` in this repo after globally installing the renamed build (regenerates the local hook at the new target; config dir already migrated).
-- This repo: rename/metadata work sits on a fresh branch off updated origin main; commit was in progress at session end; package.json `repository` URL + git remote still need the rename.
+- This repo: rename/metadata work sits on a fresh branch off updated origin main; committing still in progress at session end.
 - This repo: .gitignore still holds uncommitted managed-block normalization (stale old-feature lines) — the hook won't stage files with user edits; whether to commit is an unanswered user call.
 - This repo: deleted `.memory/triage/installed` marker unstaged (hook stages only files it wrote; landing unconfirmed) — a real `--triage` run resolves it.
