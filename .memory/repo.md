@@ -1,15 +1,15 @@
 ---
-updated: 2026-12-16T13:39:27.767Z
-sessions: 1:c9d6e608:0.22, 2:b39851fe:0.14, 3:bf995c30:0.03, 4:5ec09145:0.85, 5:2cac95cd:1.05, 6:5e3b2455:0.31, 7:dcedbe27:0.11, 9:2422fb4d:0.39, 10:8ec84d02:0.12, 11:9b3f14d9:0.1
-sessions_cost_usd: 3.32
+updated: 2026-12-25T10:37:34.136Z
+sessions: 1:c9d6e608:0.22, 2:b39851fe:0.14, 3:bf995c30:0.03, 4:5ec09145:0.85, 5:2cac95cd:1.05, 6:5e3b2455:0.31, 7:dcedbe27:0.11, 9:2422fb4d:0.39, 10:8ec84d02:0.12, 11:01e60294:0.1, 12:86f23c0f:0.02
+sessions_cost_usd: 3.34
 ---
 
-Memory layer for AI agents (local-first POC). TypeScript, fetch-only HTTP. Session summaries + repo-wide memory, automatic memory commits. 137 tests green (integration tests use a fake LLM client). npm publish (repo public from day 1); global npm install is the primary path, users run `--init` per repo. Works with pi now, more agents later via adapters.
+Memory layer for AI agents (local-first POC). TypeScript, fetch-only HTTP. Session summaries + repo-wide memory, automatic memory commits. 137 tests green (integration tests use a fake LLM client). npm publish (repo public from day 1); global npm install is the primary path, users run `init` per repo. Works with pi now, more agents later via adapters.
 
 Scope framing: new repos save memory on commit (automatic hook); existing repos get deterministic triage of all past sessions into save/skip before summarizing, gated by an install cutoff (pre-cutoff history held back by default; `--all` restores). Net new-user flow: zero historical summaries to review on day one.
 
 Install & distribution:
-- npm publish over clone-only / git-URL / single binary / curl|sh. `--init`: node version check, key prompt, hook install, registry, dry-run triage preview; `--uninstall` with optional full purge; warns when running from an ephemeral npx cache.
+- npm publish over clone-only / git-URL / single binary / curl|sh. `init` is a real subcommand (replaced the `--init` flag, matching existing docs/hook text): node version check, key prompt, hook install, registry, dry-run triage preview; `--uninstall` with optional full purge; warns when running from an ephemeral npx cache.
 - Global npm install is primary; the generated hook targets the package of the running CLI (self-copy install removed). User repos change only hook config + memory artifacts.
 - No dev/setup modes: setup script, tsx runtime, memory npm scripts all removed; package.json keeps only test/typecheck/build; one universal bin entry; manual catch-up via `--hook`. Ships built `dist/`; Node range declared via engines for the node:sqlite floor (unconfirmed; verification deferred).
 - Package not yet on the registry — npx-from-git works meanwhile.
@@ -17,7 +17,7 @@ Install & distribution:
 - Keyfile-only auth: no env vars remain. 0600 key file in a user-level config dir outside any repo; model config also lives in a user-level plain-text file. Hidden no-echo TTY prompt (piped stdin works; passing the key as an argument discouraged). An expired key fails cleanly — nothing written, retryable.
 
 Automatic memory commits (post-commit hook):
-- Installed by `--init` (sets `core.hooksPath` locally). "Commit code first, memory follows" is the first line inside the managed AGENTS.md block, so every installed repo gets the rule.
+- Installed by `init` (sets `core.hooksPath` locally). "Commit code first, memory follows" is the first line inside the managed AGENTS.md block, so every installed repo gets the rule.
 - After each commit, the hook binds to all repo sessions whose transcripts changed since their last summary — not the committing session — so hand commits and separate committer sessions both work. Recursion guarded by env sentinel on the hook's own commits (not path rules), so sessions editing AGENTS.md still get memory. Repo-only (ephemeral) keeps are excluded from per-commit summarization.
 - Even with no stale sessions, the hook sweeps orphaned tool-owned files into the memory commit.
 - Staleness: summary frontmatter records the summarized-message count; live sessions update incrementally — only the new tail is shaped (full fallback if the transcript shrank). `--hook` is the idempotent manual catch-up.
@@ -26,7 +26,7 @@ Automatic memory commits (post-commit hook):
 - Known failure mode: a client wait-timeout can kill the hook mid-run (seen live 6×; one hit mid-drop and the rerun caught up cleanly) — `--hook` is the idempotent catch-up; sentinel-suppress the hook deliberately so memory fires only after the last commit of a logical series.
 
 Session-summary layer:
-- Pipeline: pi JSONL adapter → normalized transcript → input shaper → summarizer (pawmc-style prompt, OpenRouter, fetch-only) → markdown writer; `--debug` dumps every step.
+- Pipeline: pi JSONL adapter → normalized transcript → input shaper → summarizer (pawmc-style prompt, OpenRouter, fetch-only) → markdown writer.
 - Tree-awareness: pi sessions are trees (`parentId`); active chain resolved from the tip; branched messages marked — excluded from summary input, counted separately in triage.
 - One unstructured summary per session in `.memory/sessions/`. User messages = confirmed intent; assistant content only if user-agreed; conservative about unconfirmed assumptions.
 - Exactly one frontmatter block per summary: both update paths strip frontmatter and feed body-only (code-enforced; the old prompt-line approach was removed). Damaged files deterministically repaired.
@@ -34,7 +34,7 @@ Session-summary layer:
 - Frontmatter: session, name, index, date, agent, model (all models used, first-seen order), `session_cost_usd` (exact per-message totals, no double-count, rounded up 2 decimals), summarized-message count. No token/cache fields; cwd dropped.
 - Filenames `<index>-<slug>.md`; slug from the model's `Name:` line, fallback first user message; re-runs reuse existing index/name (deterministic on updates — LLM-supplied name discarded; the prompt still asks for a name as a format anchor).
 - Input only, no tools — tools-in dropped as a privacy liability; never reintroduce without resolving it.
-- Shaped input written only in `--debug` runs, to gitignored `.memory/inputs/` (never committed).
+- Shaped input written only in debug runs, to gitignored `.memory/inputs/` (never committed).
 - Day-one privacy-audit/remote-setup session intentionally left unsummarized — never summarize its transcript.
 
 Scale & provider decisions (settled): zero-data-retention providers required; batch APIs rejected (only data-training providers expose batching) → plain unbatched flash-model calls. Rust parser rewrite rejected: parsing ~1–2 ms/session, LLM dominates — levers are concurrency and incremental skip (now implemented for live sessions).
@@ -61,9 +61,10 @@ Agent-memory sync:
 - CLI: `--sync-agents [--agents claude]`, standalone and LLM-free; auto-chains at the end of every session-summary run and `--repo`, inside the non-fatal try/catch; all writes content-compared — unchanged state is a true no-op.
 
 Codebase conventions:
-- src/ restructured into cli/core/agents/triage/install/repo directories; tests split (writer.test.ts extracted) with agent-agnostic transcript-literal fixtures (test/helpers.ts) replacing agent-specific parsing in pipeline/writer tests; strict tsconfig committed separately (knip skipped — strict rules surface unused vars; surfaced dead code was removed in the strict-fix pass).
-- All strict-rule typecheck errors fixed — src and tests typecheck clean (optional props declared `| undefined`, indexed access guarded). vitest doesn't typecheck; run typecheck separately. tsc leaves stale output files — clean dist/ after file moves.
+- src/ restructured into cli/core/agents/triage/install/repo directories; test/ mirrors src/ 1:1 (matching core/agents/triage/install/repo test subdirs, shared test/helpers.ts, shared test/fixtures/ with agent-agnostic transcript literals) — import-path updates only, no build-config changes (build tsconfig compiles src only). writer.test.ts extracted with agent-agnostic transcript-literal fixtures replacing agent-specific parsing in pipeline/writer tests; strict tsconfig committed separately (knip skipped — strict rules surface unused vars; surfaced dead code was removed in the strict-fix pass).
+- All strict-rule typecheck errors fixed — src and tests typecheck clean (optional props declared `| undefined`, indexed access guarded, `!` only where presence is guaranteed). vitest doesn't typecheck; run typecheck separately. tsc leaves stale output files — clean dist/ after file moves.
 - Typed `PipelineStepName` union (not string); fake-LLM stub takes an opts object; misleading "transcript never leaves the machine" comment fixed; tests check actual values (cwd value, `?.content`) rather than key presence; overly unit-testy tests dropped.
+- CLI: src/cli.ts stays — it's the bin entry and the generated hook execs it; `--hook`, init/uninstall, key handling, triage/backfill, repo/sync-agents all run through it. POC-era single-session mode (positional session file, `--debug`, `--existing`) removed; main automatic flow unaffected.
 - Manual triage pin corrections: fix the row to the tab-separated 4th-column pin format; re-triage after fixing the redirect heuristic confirms machine and manual verdicts agree (pin stays verbatim, harmless).
 - Commit in logical steps, each verified to compile independently (stash rest → typecheck → commit → unstash); sentinel-suppress the hook on intermediate commits so memory fires only after the last.
 
@@ -72,6 +73,5 @@ Rules: memory is tool-owned — never hand-edit `.memory/`, regenerate via the C
 Pending:
 - Deferred by user: full Claude Code session support (needs a subscription account); engines-floor verification on a real install.
 - Package not yet published to the npm registry; optional tweak: purge confirmation on uninstall.
-- Re-run `--init` in this repo to re-point its own hook at the universal target.
-- Implement test/ mirroring of src/ — decided over co-locating tests next to source (rejected: needs build-config exclusions, little gain since the package ships only dist). Shared test/fixtures/ dir + core/agents/triage/install/repo subdirs matching src (test/helpers.ts already exists); file moves + import-path updates only, no build-config changes (build tsconfig compiles src only); single verified-green commit.
-- Unpushed commits (retraction/redirect-fix, restructure, strict-tsconfig + typecheck-fix work) — pushing is user's call.
+- Re-run `init` in this repo to re-point its own hook at the universal target.
+- Unpushed commits (retraction/redirect-fix, restructure + test-mirror, strict-tsconfig + typecheck-fix, init-subcommand + single-session-removal on review-and-fixes2) — pushing is user's call.
