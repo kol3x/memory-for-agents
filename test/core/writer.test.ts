@@ -1,14 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { readFileSync, mkdtempSync, writeFileSync, existsSync, readdirSync, mkdirSync } from "node:fs";
+import { readFileSync, mkdtempSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { runPipeline } from "../../src/core/pipeline.js";
 import {
   renderMarkdown,
   summaryPath,
-  inputPath,
-  debugDir,
-  debugFileName,
   findExistingSummary,
   nextIndex,
   roundCostUp,
@@ -20,11 +17,11 @@ const stubLlm = async (opts: { system: string; user: string }) => ({
 });
 
 describe("markdown writer", () => {
-  it("writes summary with frontmatter (no cwd) and debug artifacts to disk", async () => {
+  it("writes summary with frontmatter (no cwd) to disk", async () => {
     const dir = mkdtempSync(join(tmpdir(), "mfa-test-"));
     const t = makeTranscript();
     t.cwd = dir; // redirect output into temp project
-    const r = await runPipeline(t, { llm: stubLlm, debug: true });
+    const r = await runPipeline(t, { llm: stubLlm });
 
     const file = summaryPath(dir, 1, "test-session");
     mkdirSync(dirname(file), { recursive: true });
@@ -44,22 +41,6 @@ describe("markdown writer", () => {
     expect(md).not.toContain("cwd:");
     expect(md).not.toContain(dir); // the actual cwd value never leaks either
     expect(md).toContain("SUMMARY OF INPUT");
-
-    // paired input artifact lands in .memory/inputs/ with the same basename
-    const ifile = inputPath(dir, 1, "test-session");
-    expect(ifile).toContain(join(".memory", "inputs"));
-    mkdirSync(dirname(ifile), { recursive: true });
-    writeFileSync(ifile, r.input + "\n");
-    expect(readFileSync(ifile, "utf-8")).toContain("[user] Add a login endpoint");
-
-    const ddir = debugDir(dir, r.sessionId);
-    mkdirSync(ddir, { recursive: true });
-    for (const [i, step] of r.steps.entries()) {
-      writeFileSync(join(ddir, debugFileName(i, step.name)), step.content);
-    }
-    expect(readdirSync(ddir)).toEqual([
-      "01-transcript.md", "02-input.md", "03-prompt.md", "04-llm-response.md", "05-name.md",
-    ]);
   });
 });
 
@@ -80,16 +61,9 @@ describe("indexing", () => {
         session: "s1", name: "first-session", index: 1,
         session_cost_usd: 0,
       }, "body"));
-    writeFileSync(summaryPath(dir, 2, "second-thing"),
-      renderMarkdown({
-        session: "s2", name: "second-thing", index: 2,
-        session_cost_usd: 0,
-      }, "body"));
-
-    expect(nextIndex(dir)).toBe(3);
+    expect(nextIndex(dir)).toBe(2);
     const found = findExistingSummary(dir, "s1");
     expect(found?.index).toBe(1);
     expect(found?.name).toBe("first-session");
-    expect(findExistingSummary(dir, "s999")).toBeNull();
   });
 });

@@ -11,7 +11,7 @@ import { shapeInput } from "./input.js";
 /**
  * Pipeline: transcript → shaped input → prompt → LLM → summary.
  * Pure (no file I/O) so it runs anywhere; the CLI does the writing.
- * Every step is captured for review when debug is on.
+ * Steps are captured on the result for tests and review.
  */
 
 export interface RunOptions {
@@ -20,7 +20,6 @@ export interface RunOptions {
   existingSummary?: string | undefined;
   /** incremental update: shape only messages from this index on (tail of a still-live session) */
   from?: number | undefined;
-  debug?: boolean;
 }
 
 export async function runPipeline(
@@ -32,30 +31,22 @@ export async function runPipeline(
     steps.push({ name, content });
   };
 
-  // 1. transcript (recorded only in debug mode)
-  if (opts.debug) {
-    record("transcript", JSON.stringify(transcript, null, 2));
-  }
-
-  // 2. shaped input (tool activity omitted by design; `from` limits to the tail)
+  // 1. shaped input (tool activity omitted by design; `from` limits to the tail)
   const messages = shapeInput(transcript, { from: opts.from });
   record("input", messages);
 
-  // 3. prompt
+  // 2. prompt
   const prompt = buildPrompt({
     existingSummary: opts.existingSummary,
     messages,
   });
   record("prompt", `--- system ---\n${prompt.system}\n\n--- user ---\n${prompt.user}`);
 
-  // 4. LLM
+  // 3. LLM
   const response = await opts.llm({ system: prompt.system, user: prompt.user });
   record("llm-response", response.text);
 
   const { name, summary } = extractName(response.text);
-  if (opts.debug) record("name", name ?? "(none — fell back to first user message)");
-
-  const keep = opts.debug ? steps : steps.filter((s) => s.name === "llm-response");
 
   return {
     name,
@@ -65,7 +56,7 @@ export async function runPipeline(
     agent: transcript.agent,
     messageCount: transcript.messages.length,
     usage: response.usage,
-    steps: keep,
+    steps,
   };
 }
 

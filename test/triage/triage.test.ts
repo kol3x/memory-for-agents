@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { mkdtempSync, writeFileSync, readFileSync, mkdirSync, rmSync } from "node:fs";
-import { bashMutationKind, classifyTool, extractEditPaths, gitHistory, scorecard, ensureInstallMarker, readInstallMarker, installMarkerPath, mergeDecisions } from "../../src/triage/triage.js";
+import { bashMutationKind, classifyTool, extractEditPaths, gitHistory, scorecard, ensureInstallMarker, readInstallMarker, mergeDecisions } from "../../src/triage/triage.js";
 import type { GitCommit } from "../../src/triage/triage.js";
 import type { DiscoveredSession } from "../../src/triage/discovery.js";
 import type { NormalizedTranscript } from "../../src/core/types.js";
@@ -165,25 +165,16 @@ describe("install marker (decisions.tsv header)", () => {
     }
   });
 
-  it("reads the legacy installed-file marker for cutoff continuity", () => {
+  it("treats unparsable marker content as absent", () => {
     const dir = mkdtempSync(join(tmpdir(), "triage-marker-"));
     try {
       mkdirSync(join(dir, ".memory", "triage"), { recursive: true });
-      writeFileSync(installMarkerPath(dir), "2026-05-01T00:00:00.000Z\n");
-      expect(readInstallMarker(dir)).toBe(Date.parse("2026-05-01T00:00:00.000Z"));
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  it("treats unparsable legacy content as absent", () => {
-    const dir = mkdtempSync(join(tmpdir(), "triage-marker-"));
-    try {
-      mkdirSync(join(dir, ".memory", "triage"), { recursive: true });
-      writeFileSync(installMarkerPath(dir), "not a date\n");
+      const file = join(dir, ".memory", "triage", "decisions.tsv");
+      writeFileSync(file, "# installed: not a date\n");
       expect(readInstallMarker(dir)).toBeNull();
       const ts = Date.parse("2026-07-01T00:00:00Z");
       expect(ensureInstallMarker(dir, ts)).toEqual({ ts, created: true }); // self-heals
+      expect(readFileSync(file, "utf-8")).toContain("# installed: 2026-07-01T00:00:00.000Z");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

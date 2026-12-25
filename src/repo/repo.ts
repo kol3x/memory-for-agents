@@ -22,9 +22,8 @@ import { sessionsDir } from "../core/writer.js";
 
 export interface SessionRef {
   hash: string;
-  /** cost_usd as written in the session summary (rounded to 2 decimals);
-   *  undefined marks a legacy entry predating per-session costs */
-  cost?: number | undefined;
+  /** cost_usd as written in the session summary (rounded to 2 decimals) */
+  cost: number;
 }
 
 export interface RepoMemory {
@@ -53,8 +52,7 @@ export function readRepoMemory(cwd: string): RepoMemory | null {
   if (!existsSync(path)) return null;
   const content = readFileSync(path, "utf-8");
   const m = content.match(/^---\n([\s\S]*?)\n---\n?([\s\S]*)$/);
-  if (!m)
-    return { body: content.trim(), sessions: new Map(), costUsd: 0, history: new Map() };
+  if (!m) return null; // not a repo-memory file — no frontmatter, nothing to update
   const fm = m[1] ?? "";
   const updatedLine = fm.match(/^updated: (.+)$/m)?.[1];
   const sessionsLine = fm.match(/^sessions: (.+)$/m)?.[1];
@@ -62,11 +60,11 @@ export function readRepoMemory(cwd: string): RepoMemory | null {
   const sessions = new Map<number, SessionRef>();
   if (sessionsLine) {
     for (const entry of sessionsLine.split(",")) {
-      const e = entry.match(/^\s*(\d+):([0-9a-f]+)(?::(\d+(?:\.\d+)?))?\s*$/);
+      const e = entry.match(/^\s*(\d+):([0-9a-f]+):(\d+(?:\.\d+)?)\s*$/);
       if (e)
         sessions.set(Number(e[1]), {
           hash: e[2]!, // regex-matched group
-          cost: e[3] === undefined ? undefined : Number(e[3]),
+          cost: Number(e[3]), // regex-matched group
         });
     }
   }
@@ -185,14 +183,14 @@ export function renderRepoMemory(
   const lines = [
     "---",
     `updated: ${fm.updated}`,
-    `sessions: ${fm.sessions.map(([i, r]) => `${i}:${r.hash}:${r.cost ?? 0}`).join(", ")}`,
+    `sessions: ${fm.sessions.map(([i, r]) => `${i}:${r.hash}:${r.cost}`).join(", ")}`,
     `sessions_cost_usd: ${fm.sessions_cost_usd}`,
   ];
   if (fm.history && fm.history.length > 0) {
-    const cost = fm.history.reduce((acc, [, r]) => acc + (r.cost ?? 0), 0);
+    const cost = fm.history.reduce((acc, [, r]) => acc + r.cost, 0);
     lines.push(
       `history: ${fm.history.length}:${cost}`,
-      `history_sessions: ${fm.history.map(([k, r]) => `${k}:${r.hash}:${r.cost ?? 0}`).join(", ")}`,
+      `history_sessions: ${fm.history.map(([k, r]) => `${k}:${r.hash}:${r.cost}`).join(", ")}`,
     );
   }
   lines.push("---", "", body, "");
@@ -232,7 +230,7 @@ export async function updateRepoMemory(opts: {
   const existing = readRepoMemory(opts.cwd);
   const all = collectSessionBodies(opts.cwd);
   // changed = content hash drifted, or the recorded cost no longer matches
-  // the session file (also catches legacy entries without a recorded cost)
+  // the session file (malformed ledger entries parse as absent → re-incorporate)
   const changed = all.filter((s) => {
     const rec = existing?.sessions.get(s.index);
     return rec?.hash !== s.hash || rec?.cost !== s.cost;
@@ -276,8 +274,8 @@ export async function updateRepoMemory(opts: {
   const merged = new Map<number, SessionRef>(existing?.sessions ?? []);
   for (const i of dropped) merged.delete(i);
   for (const s of changed) merged.set(s.index, { hash: s.hash, cost: s.cost });
-  const ledgerSum = [...merged.values()].reduce((acc, r) => acc + (r.cost ?? 0), 0);
-  const historyCost = [...historyLedger.values()].reduce((acc, r) => acc + (r.cost ?? 0), 0);
+  const ledgerSum = [...merged.values()].reduce((acc, r) => acc + r.cost, 0);
+  const historyCost = [...historyLedger.values()].reduce((acc, r) => acc + r.cost, 0);
   const md = renderRepoMemory(
     {
       updated: new Date().toISOString(),

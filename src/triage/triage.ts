@@ -432,11 +432,6 @@ export function lowValueTrait(
 // cutoff rides in the one triage artifact instead of a file of its own.
 // ---------------------------------------------------------------------------
 
-/** Legacy pre-header marker file, still read for cutoff continuity. */
-export function installMarkerPath(repoPath: string): string {
-  return join(repoPath, ".memory", "triage", "installed");
-}
-
 /** Epoch ms of the install marker; null when missing or unparsable. */
 export function readInstallMarker(repoPath: string): number | null {
   try {
@@ -448,12 +443,7 @@ export function readInstallMarker(repoPath: string): number | null {
   } catch {
     // no decisions.tsv yet
   }
-  try {
-    const ts = Date.parse(readFileSync(installMarkerPath(repoPath), "utf-8").trim());
-    return Number.isFinite(ts) ? ts : null;
-  } catch {
-    return null;
-  }
+  return null;
 }
 
 /** decisions.tsv path without importing hook.ts (which imports this module). */

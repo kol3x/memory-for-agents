@@ -95,7 +95,7 @@ describe("runBackfill", () => {
       expect(result.history?.entries[0]!.cost).toBeGreaterThan(0);
       expect(existsSync(join(dir, ".memory", "sessions", "1-test-session.md"))).toBe(true);
       expect(existsSync(join(dir, ".memory", "sessions", "2-test-session.md"))).toBe(false);
-      // no shaped inputs at all (input files are debug-mode only)
+      // no shaped-input files — only summaries are written
       expect(existsSync(join(dir, ".memory", "inputs"))).toBe(false);
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -167,7 +167,7 @@ describe("runBackfill", () => {
     const md = readFileSync(join(cwd, ".memory", "sessions", files[0]!), "utf-8");
     expect(md).toContain("session: a");
     expect(md).toContain("session_cost_usd: 0.5");
-    // shaped inputs are debug-only — never written in normal backfill runs
+    // shaped-input files are never written — only summaries
     expect(existsSync(join(cwd, ".memory", "inputs"))).toBe(false);
 
     // rerun: everything skipped as existing

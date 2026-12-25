@@ -9,7 +9,6 @@ import type { NormalizedTranscript } from "./types.js";
  * safe to share in a repo.
  *
  * Files: <cwd>/.memory/sessions/<index>-<name>.md   (index zero-padded, sorts)
- * Debug: <cwd>/.memory/debug/<sessionId>/           (never committed)
  */
 
 export interface Frontmatter {
@@ -29,16 +28,6 @@ export interface Frontmatter {
 
 export function sessionsDir(cwd: string): string {
   return join(cwd, ".memory", "sessions");
-}
-
-/** Shaped no-tools inputs — kept for transparency, never committed. */
-export function inputsDir(cwd: string): string {
-  return join(cwd, ".memory", "inputs");
-}
-
-/** Same basename as the summary, different folder — clean pairing. */
-export function inputPath(cwd: string, index: number, name: string): string {
-  return join(inputsDir(cwd), `${index}-${name}.md`);
 }
 
 export function summaryPath(cwd: string, index: number, name: string): string {
@@ -145,14 +134,6 @@ export function renderMarkdown(fm: Frontmatter, body: string): string {
   return lines.filter((l) => l !== null).join("\n");
 }
 
-export function debugDir(cwd: string, sessionId: string): string {
-  return join(cwd, ".memory", "debug", sessionId);
-}
-
-export function debugFileName(stepIndex: number, stepName: string): string {
-  return `${String(stepIndex + 1).padStart(2, "0")}-${stepName}.md`;
-}
-
 // ---------------------------------------------------------------------------
 // Local artifacts: everything the tool writes into a repo that must never be
 // committed. Managed .gitignore block, same pattern as the AGENTS.md sync.
@@ -160,8 +141,6 @@ export function debugFileName(stepIndex: number, stepName: string): string {
 
 /** private artifacts written into target repos — always gitignored */
 export const LOCAL_ARTIFACTS = [
-  ".memory/inputs/", // shaped no-tools inputs (privacy liability)
-  ".memory/debug/", // debug dumps
   ".githooks/post-commit", // generated hook script — embeds local machine paths
 ];
 
@@ -205,8 +184,7 @@ export function ensureGitignore(cwd: string): "created" | "updated" | "unchanged
 }
 
 // ---------------------------------------------------------------------------
-// Summary artifacts: one writer shared by the single-session flow and the
-// concurrent backfill.
+// Summary artifacts: the writer behind the concurrent backfill.
 // ---------------------------------------------------------------------------
 
 export interface SummaryArtifacts {
@@ -219,34 +197,21 @@ export interface SummaryArtifacts {
   model?: string | undefined;
   /** the agent session's own spend, rounded up to 2 decimals */
   sessionCostUsd: number;
-  /** shaped no-tools input (pipeline) */
-  input: string;
   /** summary body (pipeline) */
   summary: string;
   /** see Frontmatter.source_sha — defaults to the transcript's current fingerprint */
   sourceSha?: string | undefined;
   /** see Frontmatter.source_messages — set on every fresh write */
   sourceMessages?: number | undefined;
-  /** debug mode: also write the paired shaped-input file */
-  debug?: boolean | undefined;
 }
 
 export interface WrittenSummary {
   file: string;
-  /** set only in debug mode */
-  inputFile?: string | undefined;
   gitignore: "created" | "updated" | "unchanged";
 }
 
-/** Write summary (+ paired shaped input in debug mode), ensuring the gitignore block. */
+/** Write the summary file, ensuring the gitignore block. */
 export function writeSummaryArtifacts(cwd: string, a: SummaryArtifacts): WrittenSummary {
-  let inputFile: string | undefined;
-  if (a.debug) {
-    inputFile = inputPath(cwd, a.index, a.name);
-    mkdirSync(dirname(inputFile), { recursive: true });
-    writeFileSync(inputFile, a.input + "\n");
-  }
-
   const file = summaryPath(cwd, a.index, a.name);
   mkdirSync(dirname(file), { recursive: true });
   writeFileSync(
@@ -267,5 +232,5 @@ export function writeSummaryArtifacts(cwd: string, a: SummaryArtifacts): Written
     ),
   );
 
-  return { file, inputFile, gitignore: ensureGitignore(cwd) };
+  return { file, gitignore: ensureGitignore(cwd) };
 }

@@ -82,8 +82,6 @@ export interface SummarizedSession {
   index: number;
   /** summary file (repo-relative path via `file`) */
   file: string;
-  /** shaped-input file, only in debug mode */
-  inputFile?: string | undefined;
   /** cost of the summarization call */
   costUsd: number;
 }
@@ -124,7 +122,6 @@ export async function summarizeSession(
     agent: transcript.agent,
     model: transcript.model,
     sessionCostUsd: spend ? roundCostUp(spend.costUsd) : 0,
-    input: result.input,
     summary: result.summary,
     sourceSha: sourceFingerprint(transcript),
     sourceMessages: transcript.messages.length,
@@ -134,7 +131,6 @@ export async function summarizeSession(
     name,
     index,
     file: written.file,
-    inputFile: written.inputFile,
     costUsd: result.usage?.cost ?? 0,
   };
 }
@@ -213,7 +209,7 @@ export async function runBackfill(
       const key = `${session.agent}:${session.sessionId}`;
       const rec = historyLedger.get(key);
       if (rec && rec.hash === sha) {
-        return { session, key, sha, body: undefined, cost: rec.cost ?? 0, startedAt: transcript.startedAt ?? session.startedAt ?? "", unchanged: true };
+        return { session, key, sha, body: undefined, cost: rec.cost, startedAt: transcript.startedAt ?? session.startedAt ?? "", unchanged: true };
       }
       const result = await runPipeline(transcript, { llm: opts.llm });
       const cost = roundCostUp(result.usage?.cost ?? 0);

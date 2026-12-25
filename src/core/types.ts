@@ -65,7 +65,7 @@ export interface LlmUsage {
   cost?: number | undefined;
 }
 
-export type PipelineStepName = "transcript" | "input" | "prompt" | "llm-response" | "name";
+export type PipelineStepName = "input" | "prompt" | "llm-response";
 
 export interface PipelineStep {
   name: PipelineStepName;
