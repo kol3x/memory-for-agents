@@ -1,6 +1,8 @@
 # repo-memory
 
-Local-first memory layer for AI coding agents (pi, opencode). Session summaries + one distilled repo-wide `repo.md`, auto-committed by a post-commit hook. Zero runtime services — markdown files, one LLM call per summary via OpenRouter (zero-data-retention providers only).
+Local-first memory layer for your repository. Stores summaries of sessions behind changes on every commit automatically. These summaries are used to generate a more broad repo-level summary, that's also mirrored in AGENTS.md, so it automatically in the agent's context without toolcalls. Zero runtime services and dependencies. Summaries stored in markdown files. LLM works through OpenRouter with zero-data-retention providers only enabled.
+
+For an example, you can take a look at this repo's .memory/sessions and .memory/repo.md
 
 ## Install
 
@@ -22,30 +24,10 @@ Requires Node `>=22.13` (LTS) or `>=23.4` (`node:sqlite`).
 | `<repo>/.memory/triage/decisions.tsv` | per-session keep/skip verdicts + `# installed:` cutoff marker | yes, by the hook |
 | `<repo>/.githooks/post-commit` | generated hook script (local paths) | no (gitignored) |
 | `<repo>/AGENTS.md` | managed block mirroring repo.md | yes, by the hook |
-| `~/.repo-memory/openrouter.key` | stored key (0600) | never |
-| `~/.repo-memory/model` | model override (plain text) | never |
-| `~/.repo-memory/repos.tsv` | repos init has hooked | never |
 
-`repo.md` is the single source of truth. Agents that read `AGENTS.md` get it inline in a managed block; Claude Code gets a one-line `CLAUDE.md` shim (`@.memory/repo.md`, created on request via `--agents claude`).
 
-## Usage
+## Model handling
 
-```sh
-repo-memory init [repo-path]              # setup (idempotent — re-run to upgrade)
-repo-memory --triage <repo> [--all]       # deterministic keep/skip verdicts (LLM-free)
-repo-memory --backfill <repo> [--all]     # summarize history; unchanged sessions skip free
-repo-memory --hook [repo]                 # what the post-commit hook runs — also the
-                                          #   manual idempotent catch-up
-repo-memory --repo                        # repo-memory update only
-repo-memory --sync-agents [--agents claude]
-repo-memory --uninstall [repo-path] [--purge]   # remove hooks; --purge wipes ~/.repo-memory
-```
-
-## Key & model handling
-
-No environment variables — the hook runs in shells where env vars can't be relied on.
-
-- Key: `~/.repo-memory/openrouter.key` (0600, outside every repo). Store with `repo-memory --set-key` (hidden prompt; piped stdin works).
 - Model: `~/.repo-memory/model` (optional plain text, e.g. `vendor/model-id`); default `z-ai/glm-5.3-flash`.
 
 ## Uninstall
