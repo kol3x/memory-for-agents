@@ -5,18 +5,18 @@ index: 14
 date: 2026-12-25T11:12:41.594Z
 agent: pi
 model: z-ai/glm-5.3-flash, gemma4:e4b, z-ai/glm-5.4
-session_cost_usd: 0.07
-source_sha: fe49a50f468c
-source_messages: 59
+session_cost_usd: 0.1
+source_sha: 146cd786e257
+source_messages: 89
 ---
 
-Preparing the project (a memory CLI for coding agents) for its first npm publish.
+Preparing the project (a memory CLI for coding agents, now named `repo-memory`) for its first npm publish and a GitHub release.
 
-- **Initial assessment:** blocked because the original package name (`memory-for-agents`) was already taken on npm; everything else was healthy — clean typecheck, 135/135 tests passing, zero runtime dependencies, correct packaging.
-- **Rename to `repo-memory`** (user's choice, confirmed available on npm): applied to package.json name/bin plus newly filled-in metadata (description, repository, homepage, bugs, keywords, author), all source/test references, the hook env var, and the user-level config dir (existing config, including the stored key, migrated so it keeps working). Legacy old-name marker recognition retained so existing managed blocks/.gitignore entries migrate on the next sync/init.
-- **MIT license added:** LICENSE file, `license` field in package.json, README license section.
-- **README updated:** new name everywhere; stale rows for the removed debug/inputs feature deleted; user later made their own additional tweaks to the README.
-- **Repo rename:** the rename initially didn't go through, but it works now — the remote resolves at the new name.
-- **Git state:** user pushed prior work to origin main and is doing these fixes on a fresh, up-to-date branch.
-- **Constraint:** no `npm login` on this machine — agents have access to it, so publish authentication must happen elsewhere.
-- **Pending:** finish committing all changes (in progress at session end); re-run `init` after globally installing the renamed build to regenerate the local hook; smoke-test `engines` on a real Node 22 install (deferred item).
+- **All release-prep commits are in; working tree clean.** Includes the rename, MIT license, README updates, and the `.gitignore` legacy-marker migration (handled by the hook itself and committed as instructed). Local commits are ahead of origin/main — pushing is the user's call.
+- **Publishing deferred by the user** ("I'll figure out publishing later"). The constraint stands: no `npm login` on this machine; the mechanism (GitHub Actions workflow with an npm token secret, or publishing from another trusted machine) is undecided.
+- **Release notes requested and written:** a `CHANGELOG.md` for v0.1.0, visible on the repo page. Grounded claims only (validated backfill numbers, real limitations); internal details (rename history, marker-migration shims, npm-name squatter story, pending publish workflow) deliberately omitted. Known-limitations bullets double as candidate first issues.
+- **Node 22 floor verified in a sandbox** (user asked for verification without touching this system; no Docker available, so an official Node tarball in a disposable sandbox was used, leaving zero footprint). Results: `node:sqlite` loads unflagged on exactly 22.13.0 (standard ExperimentalWarning on stderr is the only noise), typecheck passes, 135/135 tests pass (initial 6 failures were a sandbox-setup mistake — missing compiled `dist/` needed by install tests), packed tarball global-installs cleanly with no EBADENGINE, installed bin runs end-to-end. `engines` confirmed at its exact lower bound; the previously deferred smoke-test item is closed.
+- **Two changelog corrections applied at user direction ("apply the two"):**
+  - Node 22 limitation bullet replaced — floor is now verified on 22.13.0; other supported versions assumed compatible.
+  - 0.x upgrade bullet corrected — `init` cannot fetch anything: the generated hook points at the installed package, so `npm i -g repo-memory@latest` makes the hook run the new version automatically; re-running `init` is only for regenerating local artifacts (hook format, marker renames, gitignore blocks). This repo's own hook still points at the dev checkout, so re-running init locally after a global install remains a pending item.
+- **Pending:** user merges/pushes the release-prep commits to main, then the GitHub release page can be created from the changelog (e.g. via `gh release create`, which tags remotely without a push — awaiting user go, and must happen after the merge). A disposable verification sandbox remains on disk, deletable at will.
